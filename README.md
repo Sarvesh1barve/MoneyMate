@@ -8,7 +8,7 @@ An Angular PWA for private personal finances and shared trips, backed by Spring 
 
 ## What is implemented
 
-- Email/password registration and login, BCrypt password hashing, 30-minute bearer sessions, optional remembered sign-in for 30 days with a browser-held non-extractable key, optional passkeys for device verification, rate limits, logout, `/api/me`, strict CORS, and server-side ownership checks.
+- Email/password registration and login, email password reset when SMTP is configured, BCrypt password hashing, 30-minute bearer sessions, optional remembered sign-in for 30 days with a browser-held non-extractable key, optional passkeys for device verification, rate limits, logout, `/api/me`, strict CORS, and server-side ownership checks.
 - Private income, expenses, transfers, optional accounts, calculated balances, default/custom categories and subcategories, fixed daily/weekly/monthly and category/trip budgets, dashboard charts, search/filter/sort/edit/duplicate/soft delete, future-dated upcoming entries, and light/dark/system themes.
 - Multiple shared trips/groups/events/households, named participants, owner-managed single-use invitations that can create a linked participant when accepted, membership revocation, expense editing, an Expenses tab with added-time order and search/payer/date filters, five split methods, deterministic rounding, plain-language “who pays whom” balances and split details, reduced settlement suggestions, Pending/Paid/Confirmed/Cancelled records, and activity history.
 - Per-user IndexedDB caches, atomic local writes/outbox, operation-ID deduplication, optimistic versions, tombstones, retained conflict drafts with explicit resolution, automatic polling/reconnect sync and Sync Now.
@@ -17,6 +17,10 @@ An Angular PWA for private personal finances and shared trips, backed by Spring 
 The repository was empty when inspected. There was no previous UI, storage code, integration, framework, test suite, or deployment to preserve. This implementation was created on `feat/self-hosted-multiuser`. See [architecture and ownership rules](docs/ARCHITECTURE.md), [API reference](docs/API.md), and [verification results](docs/VERIFICATION.md).
 
 ## 1. Frontend development
+
+The Pages workflow reads the public backend origin from the repository Actions variable `MONEYMATE_API_URL` and writes it to the published `config.json`. The app uses this configured URL automatically, including when an older URL was saved in the browser. After changing the variable, rerun the Pages workflow. Keep the laptop backend and the matching ngrok tunnel running. The manual endpoint form appears only in a local build without a configured URL.
+
+Password reset emails require an SMTP account on the laptop backend. Add `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, and `FRONTEND_URL` to the ignored `backend/.env`, using `backend/.env.example` as a template. Use an SMTP app password or provider credential, never your normal account password. Port 587 requires STARTTLS. Restart Spring Boot after changing these settings. The reset link expires in 15 minutes, works once, and revokes all sessions, remembered devices, and passkeys. If SMTP is not configured, the UI reports that email reset is unavailable. Neither SMTP credentials nor reset tokens belong in GitHub Pages variables. This setup cannot send a real reset email until valid SMTP settings are supplied.
 
 Prerequisites: Node **22.14 or a newer supported Node 22 release**, npm, Java **21**, and PostgreSQL **17** for your durable database. Maven is downloaded by the committed wrapper; Docker is not required. Tests launch a disposable native PostgreSQL instance automatically and do not use your real database.
 

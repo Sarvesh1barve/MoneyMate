@@ -7,6 +7,8 @@ All routes are under `/api`. JSON only. Authenticated routes require `Authorizat
 | GET | `/health` | Public liveness |
 | POST | `/auth/register` | `{email,password,name}`; returns token, user, expiry |
 | POST | `/auth/login` | `{email,password}`; same session response |
+| POST | `/auth/password-reset/request` | `{email}`; generic response, sends a 15-minute link when SMTP is configured and account exists |
+| POST | `/auth/password-reset/confirm` | `{token,password}`; consumes link, resets password, revokes other sign-in methods |
 | POST | `/auth/logout` | Revokes current bearer token |
 | POST | `/auth/devices` | Authenticated recent sign-in; register P-256 device public key, maximum 10 per user |
 | GET/DELETE | `/auth/devices`, `/auth/devices/{id}` | List or revoke only owned remembered devices |

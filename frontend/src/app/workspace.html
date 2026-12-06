@@ -84,7 +84,27 @@
     @if (!s.ready()) {
       <section class="empty"><h1>Opening your workspace…</h1></section>
     }
-    @if (s.ready() && (!s.user() || authOpen)) {
+    @if (s.ready() && page() === 'reset') {
+      <section class="card auth-card" style="max-width: 480px; margin: 40px auto">
+        <h1>Set a new password</h1>
+        <p class="muted">Reset links expire after 15 minutes and work once.</p>
+        <form (ngSubmit)="confirmPasswordReset()">
+          <label
+            >New password<input
+              name="resetPassword"
+              type="password"
+              [(ngModel)]="password"
+              autocomplete="new-password"
+              minlength="12"
+              maxlength="64"
+              required
+          /></label>
+          <button class="primary full" [disabled]="saving() || !resetToken">Change password</button>
+        </form>
+        <a routerLink="/home">Back to sign in</a>
+      </section>
+    }
+    @if (s.ready() && page() !== 'reset' && (!s.user() || authOpen)) {
       <section class="onboarding">
         <div class="welcome-copy">
           <span class="eyebrow">LESS GUESSWORK. MORE LIVING.</span>
@@ -115,80 +135,103 @@
                 : 'Sign in to connect with your laptop server.'
             }}
           </p>
-          <form (ngSubmit)="authenticate()">
-            @if (register) {
+          @if (forgot) {
+            <form (ngSubmit)="recoverPassword()">
+              <p class="muted">Enter your account email. If it exists, we’ll send a reset link.</p>
               <label
-                >Your name<input
-                  name="name"
-                  [(ngModel)]="name"
-                  autocomplete="name"
-                  maxlength="80"
+                >Email<input
+                  name="resetEmail"
+                  type="email"
+                  [(ngModel)]="email"
+                  autocomplete="email"
                   required
               /></label>
-            }
-            <label
-              >Email<input
-                name="email"
-                [(ngModel)]="email"
-                type="email"
-                autocomplete="username"
-                required
-                maxlength="254" /></label
-            ><label
-              >Password<input
-                name="password"
-                [(ngModel)]="password"
-                type="password"
-                [autocomplete]="register ? 'new-password' : 'current-password'"
-                minlength="12"
-                maxlength="64"
-                required
-            /></label>
-            @if (register) {
+              <button class="primary full" [disabled]="saving() || !s.apiUrl()">
+                Send reset link
+              </button>
+            </form>
+            <button class="text-button full" (click)="forgot = false">Back to sign in</button>
+          } @else {
+            <form (ngSubmit)="authenticate()">
+              @if (register) {
+                <label
+                  >Your name<input
+                    name="name"
+                    [(ngModel)]="name"
+                    autocomplete="name"
+                    maxlength="80"
+                    required
+                /></label>
+              }
+              <label
+                >Email<input
+                  name="email"
+                  [(ngModel)]="email"
+                  type="email"
+                  autocomplete="username"
+                  required
+                  maxlength="254" /></label
+              ><label
+                >Password<input
+                  name="password"
+                  [(ngModel)]="password"
+                  type="password"
+                  [autocomplete]="register ? 'new-password' : 'current-password'"
+                  minlength="12"
+                  maxlength="64"
+                  required
+              /></label>
+              @if (register) {
+                <small class="muted"
+                  >Use at least 12 characters. Passwords are securely hashed on the server.</small
+                >
+              }
+              <label class="remember-option"
+                ><input type="checkbox" name="remember" [(ngModel)]="remember" />Keep me signed in
+                on this device for 30 days</label
+              >
               <small class="muted"
-                >Use at least 12 characters. Passwords are securely hashed on the server.</small
+                >Choose this only on your own device. Signing out removes remembered access.</small
+              >
+              <button class="primary full" [disabled]="saving() || !s.apiUrl()">
+                {{ saving() ? 'Connecting…' : register ? 'Create account' : 'Sign in' }}
+                <span>→</span>
+              </button>
+            </form>
+            @if (passkeySupported && !register) {
+              <button
+                class="full"
+                (click)="authenticatePasskey()"
+                [disabled]="saving() || !s.apiUrl()"
+              >
+                Sign in with a passkey
+              </button>
+              <small class="muted"
+                >Face ID, Touch ID, or device screen lock. Add a passkey in Settings after signing
+                in.</small
               >
             }
-            <label class="remember-option"
-              ><input type="checkbox" name="remember" [(ngModel)]="remember" />Keep me signed in on
-              this device for 30 days</label
-            >
-            <small class="muted"
-              >Choose this only on your own device. Signing out removes remembered access.</small
-            >
-            <button class="primary full" [disabled]="saving() || !s.apiUrl()">
-              {{ saving() ? 'Connecting…' : register ? 'Create account' : 'Sign in' }}
-              <span>→</span>
+            <button class="text-button full" (click)="register = !register">
+              {{ register ? 'Already have an account? Sign in' : 'New here? Create an account' }}
             </button>
-          </form>
-          @if (passkeySupported && !register) {
-            <button
-              class="full"
-              (click)="authenticatePasskey()"
-              [disabled]="saving() || !s.apiUrl()"
-            >
-              Sign in with a passkey
-            </button>
-            <small class="muted"
-              >Face ID, Touch ID, or device screen lock. Add a passkey in Settings after signing
-              in.</small
-            >
+            @if (!register) {
+              <button class="text-button full" (click)="forgot = true">Forgot password?</button>
+            }
           }
-          <button class="text-button full" (click)="register = !register">
-            {{ register ? 'Already have an account? Sign in' : 'New here? Create an account' }}
-          </button>
-          <details [open]="!s.apiUrl()">
-            <summary>Connect your backend</summary>
-            <p class="muted">
-              Enter your HTTPS ngrok origin. For local development, use http://localhost:8080.
-            </p>
-            <label
-              >API endpoint<input
-                type="url"
-                [(ngModel)]="endpoint"
-                [placeholder]="s.apiUrl() || 'https://your-endpoint.ngrok.app'" /></label
-            ><button (click)="configure()">Save endpoint</button>
-          </details>
+          @if (!s.configuredApi()) {
+            <details [open]="!s.apiUrl()">
+              <summary>Connect your backend</summary>
+              <p class="muted">
+                Enter your HTTPS ngrok origin. For local development, use http://localhost:8080.
+              </p>
+              <label
+                >API endpoint<input
+                  type="url"
+                  [(ngModel)]="endpoint"
+                  [placeholder]="s.apiUrl() || 'https://your-endpoint.ngrok.app'" /></label
+              ><button (click)="configure()">Save endpoint</button>
+            </details>
+          }
           @if (s.user()) {
             <button class="text-button full" (click)="authOpen = false">
               Continue in cached workspace
@@ -201,7 +244,7 @@
         </div>
       </section>
     }
-    @if (s.user() && !authOpen) {
+    @if (s.user() && !authOpen && page() !== 'reset') {
       @if (!s.authenticated() || s.state() === 'Server unavailable') {
         <div class="offline-banner">
           ⌂
@@ -984,16 +1027,18 @@
               <dd>{{ s.pending().length }}</dd>
             </dl>
             <button class="primary" (click)="s.sync()" [disabled]="s.busy()">↻ Sync Now</button>
-            <details>
-              <summary>Change API endpoint</summary>
-              <label
-                >HTTPS backend origin<input [(ngModel)]="endpoint" [placeholder]="s.apiUrl()"
-              /></label>
-              <p class="muted">
-                Sync pending changes first. Changing servers signs you out and clears this cache.
-              </p>
-              <button (click)="configure()">Save endpoint</button>
-            </details>
+            @if (!s.configuredApi()) {
+              <details>
+                <summary>Change API endpoint</summary>
+                <label
+                  >HTTPS backend origin<input [(ngModel)]="endpoint" [placeholder]="s.apiUrl()"
+                /></label>
+                <p class="muted">
+                  Sync pending changes first. Changing servers signs you out and clears this cache.
+                </p>
+                <button (click)="configure()">Save endpoint</button>
+              </details>
+            }
           </section>
           <section class="card">
             <h2>Appearance & currency</h2>

@@ -15,7 +15,7 @@ $environmentFile = Join-Path $repositoryDirectory 'backend\.env'
 foreach ($line in Get-Content -LiteralPath $environmentFile) {
     if ($line.Trim() -eq '' -or $line.Trim().StartsWith('#')) { continue }
     $pair = $line.Split('=', 2)
-    if ($pair.Count -ne 2 -or $pair[0] -notmatch '^(DB_URL|DB_USER|DB_PASSWORD|PORT|SERVER_ADDRESS|CORS_ORIGINS)$') { throw 'Invalid backend .env setting.' }
+    if ($pair.Count -ne 2 -or $pair[0] -notmatch '^(DB_URL|DB_USER|DB_PASSWORD|PORT|SERVER_ADDRESS|CORS_ORIGINS|FRONTEND_URL|SMTP_HOST|SMTP_PORT|SMTP_USERNAME|SMTP_PASSWORD|SMTP_FROM)$') { throw 'Invalid backend .env setting.' }
     [Environment]::SetEnvironmentVariable($pair[0], $pair[1], 'Process')
 }
 $backendPort = if ($env:PORT) { [int]$env:PORT } else { 8080 }

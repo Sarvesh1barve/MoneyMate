@@ -40,6 +40,8 @@ export class Workspace {
     { id: 'settings', label: 'Settings', icon: '⚙' },
   ];
   register = false;
+  forgot = false;
+  resetToken = '';
   email = '';
   password = '';
   name = '';
@@ -69,6 +71,15 @@ export class Workspace {
   constructor() {
     this.route.data.subscribe((d) => this.page.set(d['page']));
     this.route.queryParamMap.subscribe((p) => {
+      if (p.get('token') && this.page() === 'reset') {
+        this.resetToken = p.get('token')!;
+        void this.router.navigate([], {
+          relativeTo: this.route,
+          queryParams: { token: null },
+          queryParamsHandling: 'merge',
+          replaceUrl: true,
+        });
+      }
       if (p.get('trip')) this.selectedTrip.set(p.get('trip')!);
       if (p.get('invite')) {
         try {
@@ -262,6 +273,24 @@ export class Workspace {
       this.password = '';
       this.authOpen = false;
     }, 'Your workspace is ready.');
+    this.saving.set(false);
+  }
+  async recoverPassword() {
+    this.saving.set(true);
+    await this.action(async () => {
+      await this.s.requestPasswordReset(this.email);
+    }, 'If this account exists, a reset link has been sent. Check your email.');
+    this.saving.set(false);
+  }
+  async confirmPasswordReset() {
+    this.saving.set(true);
+    await this.action(async () => {
+      await this.s.confirmPasswordReset(this.resetToken, this.password);
+      this.password = '';
+      this.resetToken = '';
+      this.authOpen = true;
+      await this.router.navigate(['/home'], { replaceUrl: true });
+    }, 'Password changed. Sign in with your new password.');
     this.saving.set(false);
   }
   async authenticatePasskey() {

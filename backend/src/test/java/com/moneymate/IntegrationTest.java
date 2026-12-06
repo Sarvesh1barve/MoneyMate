@@ -19,12 +19,17 @@ import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.mockito.ArgumentCaptor;
+import static org.mockito.Mockito.*;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
-@SpringBootTest
+@SpringBootTest(properties = {"spring.mail.host=localhost", "moneymate.reset-from=MoneyMate <test@example.invalid>"})
 @AutoConfigureMockMvc(
     print = org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint.NONE)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -50,6 +55,7 @@ class IntegrationTest {
   @Autowired ObjectMapper json;
   @Autowired Auth auth;
   @Autowired Records records;
+  @MockitoBean JavaMailSender mailSender;
   Auth.Session a, b, c;
 
   @BeforeAll
@@ -70,6 +76,31 @@ class IntegrationTest {
 
   Records.Operation op(String kind, UUID id, UUID trip, long version, ObjectNode body) {
     return new Records.Operation(UUID.randomUUID(), id, kind, trip, version, false, body);
+  }
+
+  @Test
+  void emailedPasswordResetIsSingleUseAndRevokesSessions() throws Exception {
+    var account = auth.register(new Auth.Credentials("reset-user@test.invalid", "Original-long-password!", "Reset User"));
+    var unknown = postJson("/auth/password-reset/request", body("email", "missing@test.invalid"), null, 200);
+    var known = postJson("/auth/password-reset/request", body("email", "reset-user@test.invalid"), null, 200);
+    assertEquals(unknown.path("message").asText(), known.path("message").asText());
+    ArgumentCaptor<SimpleMailMessage> captured = ArgumentCaptor.forClass(SimpleMailMessage.class);
+    verify(mailSender, times(1)).send(captured.capture());
+    String message = captured.getValue().getText();
+    String token = message.substring(message.indexOf("token=") + 6).split("\\s")[0];
+    assertEquals(43, token.length());
+    records.database().update("update password_reset set expires_at=now()-interval '1 second' where user_id=?", account.user().id());
+    postJson("/auth/password-reset/confirm", body("token", token, "password", "Replacement-password!"), null, 400);
+    postJson("/auth/password-reset/request", body("email", "reset-user@test.invalid"), null, 200);
+    verify(mailSender, times(2)).send(captured.capture());
+    message = captured.getAllValues().getLast().getText();
+    token = message.substring(message.indexOf("token=") + 6).split("\\s")[0];
+    postJson("/auth/password-reset/confirm", body("token", token + "x", "password", "Replacement-password!"), null, 400);
+    postJson("/auth/password-reset/confirm", body("token", token, "password", "Replacement-password!"), null, 200);
+    postJson("/auth/password-reset/confirm", body("token", token, "password", "Another-long-password!"), null, 400);
+    mvc.perform(get("/api/me").header("Authorization", "Bearer " + account.token())).andExpect(status().isUnauthorized());
+    postJson("/auth/login", body("email", "reset-user@test.invalid", "password", "Original-long-password!"), null, 401);
+    postJson("/auth/login", body("email", "reset-user@test.invalid", "password", "Replacement-password!"), null, 200);
   }
 
   JsonNode postJson(String path, Object body, Auth.Session session, int status) throws Exception {

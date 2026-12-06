@@ -1,5 +1,9 @@
 # Local verification report
 
+## Pages endpoint and email reset: 2026-12-06
+
+The frontend now prefers the API origin published from the GitHub Actions `MONEYMATE_API_URL` variable, clearing an older browser override when that variable is set. The manual endpoint field appears only in unconfigured local builds. The password reset flow sends a 15-minute, single-use link through the laptop's SMTP account, stores only its SHA-256 token hash, and revokes active sessions, remembered devices, passkeys, and sign-in challenges after use. Unknown addresses receive the same public response as known ones. Backend integration tests use a mocked mail sender and cover expiry, invalid/replayed links, and session revocation. A local production-build browser check opened both the forgot-password and reset forms. Real SMTP delivery remains unverified until provider credentials are entered in ignored `backend/.env`.
+
 ## Trip expense ordering and filters: 2026-10-03
 
 The Expenses tab now defaults to newest **addition** time, shows the local date and time each expense was added, and separates that from the expense's chosen calendar date. Search, payer, inclusive expense-date filters, and added-time/date/amount sorting work together. The list does not change its addition order when an expense is edited. A new server `created_at` column is immutable; migration V4 reconstructs earlier expense times from creation activity when available, otherwise uses their last known update timestamp. Pending offline entries show their local addition time until the authoritative server creation time arrives.

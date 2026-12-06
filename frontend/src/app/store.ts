@@ -26,6 +26,7 @@ export class Store {
   readonly state = signal('Setting up');
   readonly busy = signal(false);
   readonly apiUrl = signal('');
+  readonly configuredApi = signal(false);
   readonly appName = signal('MoneyMate');
   readonly authenticated = signal(false);
   readonly ready = signal(false);
@@ -60,7 +61,9 @@ export class Store {
     try {
       const config = await fetch('config.json', { cache: 'no-store' }).then((r) => r.json());
       this.appName.set(config.appName || 'MoneyMate');
-      this.apiUrl.set(localStorage.getItem('moneymate-api') || config.apiUrl || '');
+      this.configuredApi.set(!!config.apiUrl);
+      this.apiUrl.set(config.apiUrl || localStorage.getItem('moneymate-api') || '');
+      if (config.apiUrl) localStorage.removeItem('moneymate-api');
     } catch {
       this.apiUrl.set(localStorage.getItem('moneymate-api') || '');
     }
@@ -82,6 +85,8 @@ export class Store {
     }, 30000);
   }
   async configure(value: string) {
+    if (this.configuredApi())
+      throw Error('The server endpoint is managed by the Pages deployment.');
     const url = new URL(value.trim());
     if (
       url.protocol !== 'https:' &&
@@ -147,6 +152,16 @@ export class Store {
       false,
     );
     await this.finishLogin(session, remember);
+  }
+  async requestPasswordReset(email: string) {
+    return this.request('/auth/password-reset/request', 'POST', { email }, false);
+  }
+  async confirmPasswordReset(token: string, password: string) {
+    await this.request('/auth/password-reset/confirm', 'POST', { token, password }, false);
+    this.token = '';
+    this.authenticated.set(false);
+    this.remembered.set(false);
+    await this.deviceSignIn.forget();
   }
   private async acceptSession(session: any) {
     this.token = session.token;
