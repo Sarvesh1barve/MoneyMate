@@ -1,10 +1,12 @@
 import { Component, ElementRef, ViewChild, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, RouterLink, RouterLinkActive } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink, RouterLinkActive } from '@angular/router';
 import { Store } from './store';
 import { Body, Entry, Kind, Pending, Transfer } from './models';
 import * as finance from './finance';
+import { invitationLink, invitationToken } from './invitations';
+import { TripExpenseSort, visibleTripExpenses } from './trip-expenses';
 
 @Component({
   selector: 'mm-workspace',
@@ -14,6 +16,7 @@ import * as finance from './finance';
 export class Workspace {
   readonly s = inject(Store);
   readonly route = inject(ActivatedRoute);
+  readonly router = inject(Router);
   readonly f = finance;
   readonly year = new Date().getFullYear();
   readonly page = signal('home');
@@ -21,6 +24,11 @@ export class Workspace {
   readonly formError = signal('');
   readonly selectedTrip = signal('');
   readonly tripTab = signal('overview');
+  tripExpenseSearch = '';
+  tripExpensePayer = '';
+  tripExpenseFrom = '';
+  tripExpenseTo = '';
+  tripExpenseSort: TripExpenseSort = 'added-newest';
   readonly saving = signal(false);
   readonly nav = [
     { id: 'home', label: 'Home', icon: '◈' },
@@ -32,10 +40,12 @@ export class Workspace {
     { id: 'settings', label: 'Settings', icon: '⚙' },
   ];
   register = false;
+  forgot = false;
+  resetToken = '';
   email = '';
   password = '';
+  resetConfirmPassword = '';
   name = '';
-  endpoint = '';
   search = '';
   filter = 'ALL';
   sort = 'newest';
@@ -45,6 +55,11 @@ export class Workspace {
   toDate = '';
   joinCode = '';
   invitation = '';
+  inviteBusy = false;
+  remember = false;
+  passkeyName = '';
+  readonly passkeySupported = typeof PublicKeyCredential !== 'undefined' && !!navigator.credentials;
+  private lastJoinAttempt = '';
   authOpen = false;
   draft: Body = {};
   editing?: Entry;
@@ -56,14 +71,47 @@ export class Workspace {
   constructor() {
     this.route.data.subscribe((d) => this.page.set(d['page']));
     this.route.queryParamMap.subscribe((p) => {
+      if (p.get('token') && this.page() === 'reset') {
+        this.resetToken = p.get('token')!;
+        void this.router.navigate([], {
+          relativeTo: this.route,
+          queryParams: { token: null },
+          queryParamsHandling: 'merge',
+          replaceUrl: true,
+        });
+      }
+      if (p.get('trip')) this.selectedTrip.set(p.get('trip')!);
       if (p.get('invite')) {
-        this.joinCode = p.get('invite')!;
-        this.notice.set('Sign in, then join this trip using the invitation below.');
+        try {
+          const token = invitationToken(p.get('invite')!);
+          this.s.incomingInvite.set(token);
+          sessionStorage.setItem('moneymate-invite', token);
+          // Preserve across sign-in/registration, but remove the secret from visible history.
+          void this.router.navigate([], {
+            relativeTo: this.route,
+            queryParams: { invite: null },
+            queryParamsHandling: 'merge',
+            replaceUrl: true,
+          });
+        } catch (e) {
+          this.notice.set((e as Error).message);
+        }
       }
     });
     effect(() => {
       document.documentElement.dataset['theme'] = this.settings()?.body['theme'] || 'system';
       document.title = this.s.appName();
+    });
+    effect(() => {
+      const token = this.s.incomingInvite(),
+        user = this.s.user();
+      if (token && user && this.s.ready() && this.s.authenticated() && !this.s.joining()) {
+        const attempt = `${user.id}:${token}`;
+        if (this.lastJoinAttempt !== attempt) {
+          this.lastJoinAttempt = attempt;
+          void this.acceptInvitation();
+        }
+      }
     });
   }
   rows(kind: string) {
@@ -141,6 +189,37 @@ export class Workspace {
   tripRows(kind: string) {
     return this.rows(kind).filter((e) => e.tripId === this.trip()?.id);
   }
+  activeTripParticipants() {
+    return this.tripRows('participant').filter((p) => p.body['active'] !== false);
+  }
+  expenseParticipants() {
+    const previous = new Set<string>(
+      this.editing && this.kind === 'expense'
+        ? [
+            this.draft['payerId'],
+            ...(this.draft['parts'] || []).map((part: { participantId: string }) => part.participantId),
+          ]
+        : [],
+    );
+    return this.tripRows('participant').filter(
+      (p) => p.body['active'] !== false || previous.has(p.id),
+    );
+  }
+  tripExpenses() {
+    return visibleTripExpenses(this.tripRows('expense'), {
+      search: this.tripExpenseSearch,
+      payerId: this.tripExpensePayer,
+      fromDate: this.tripExpenseFrom,
+      toDate: this.tripExpenseTo,
+      sort: this.tripExpenseSort,
+    });
+  }
+  clearTripExpenseFilters() {
+    this.tripExpenseSearch = '';
+    this.tripExpensePayer = '';
+    this.tripExpenseFrom = '';
+    this.tripExpenseTo = '';
+  }
   tripTotal() {
     return this.tripRows('expense').reduce((s, e) => s + e.body['amount'], 0);
   }
@@ -152,6 +231,24 @@ export class Workspace {
   }
   suggestions() {
     return finance.settlements(this.balances());
+  }
+  balanceSentence(net: number) {
+    if (net > 0) return `${this.amount(net, this.tripCurrency())} to receive`;
+    if (net < 0) return `${this.amount(-net, this.tripCurrency())} to pay`;
+    return 'Settled up';
+  }
+  splitDescription(method: string) {
+    return (
+      (
+        {
+          EQUAL: 'Split equally',
+          SELECTED: 'Split equally among selected people',
+          EXACT: 'Split by exact amounts',
+          PERCENT: 'Split by percentages',
+          SHARES: 'Split by shares',
+        } as Record<string, string>
+      )[method] || 'Custom split'
+    );
   }
   owner() {
     return this.trip()?.ownerId === this.s.user()?.id;
@@ -188,11 +285,54 @@ export class Workspace {
   async authenticate() {
     this.saving.set(true);
     await this.action(async () => {
-      await this.s.login(this.email, this.password, this.name, this.register);
+      await this.s.login(this.email, this.password, this.name, this.register, this.remember);
       this.password = '';
       this.authOpen = false;
     }, 'Your workspace is ready.');
     this.saving.set(false);
+  }
+  async recoverPassword() {
+    this.saving.set(true);
+    await this.action(async () => {
+      await this.s.requestPasswordReset(this.email);
+    }, 'If this account exists, a reset link has been sent. Check your email.');
+    this.saving.set(false);
+  }
+  async confirmPasswordReset() {
+    if (this.password !== this.resetConfirmPassword) {
+      this.notice.set('The new passwords do not match.');
+      return;
+    }
+    this.saving.set(true);
+    await this.action(async () => {
+      await this.s.confirmPasswordReset(this.resetToken, this.password);
+      this.password = '';
+      this.resetConfirmPassword = '';
+      this.resetToken = '';
+      this.authOpen = true;
+      await this.router.navigate(['/home'], { replaceUrl: true });
+    }, 'Password changed. Sign in with your new password.');
+    this.saving.set(false);
+  }
+  async authenticatePasskey() {
+    this.saving.set(true);
+    await this.action(async () => {
+      await this.s.passkeyLogin(this.remember);
+      this.authOpen = false;
+    }, 'Signed in with your passkey.');
+    this.saving.set(false);
+  }
+  async addPasskey() {
+    this.saving.set(true);
+    await this.action(
+      () => this.s.addPasskey(this.passkeyName),
+      'Passkey added. Use “Sign in with a passkey” next time.',
+    );
+    this.saving.set(false);
+  }
+  removeSignInMethod(kind: 'devices' | 'passkeys', id: string) {
+    if (confirm('Remove this sign-in method? You can still sign in with your password.'))
+      void this.action(() => this.s.removeSignInMethod(kind, id), 'Sign-in method removed.');
   }
   async logout() {
     if (
@@ -229,10 +369,13 @@ export class Workspace {
       : '';
     if (kind === 'expense' || kind === 'settlement') this.draft['currency'] = this.tripCurrency();
     if (kind === 'expense') {
-      this.draft['payerId'] ||= this.tripRows('participant')[0]?.id;
+      const ownParticipant = this.s
+        .members()
+        .find((m) => m.tripId === this.trip()?.id && m.userId === this.s.user()?.id)?.participantId;
+      this.draft['payerId'] ||= ownParticipant || this.activeTripParticipants()[0]?.id;
       this.selectedParts = {};
       this.splitValues = {};
-      for (const p of this.tripRows('participant')) {
+      for (const p of this.expenseParticipants()) {
         const old = this.draft['parts']?.find((x: any) => x.participantId === p.id);
         this.selectedParts[p.id] = entry ? !!old : true;
         this.splitValues[p.id] = old
@@ -263,7 +406,7 @@ export class Workspace {
         b['ownerName'] = this.s.user()!.name;
       }
       if (this.kind === 'expense')
-        b['parts'] = this.tripRows('participant')
+        b['parts'] = this.expenseParticipants()
           .filter((p) => this.selectedParts[p.id])
           .map((p) => ({
             participantId: p.id,
@@ -281,7 +424,10 @@ export class Workspace {
         ['expense', 'participant', 'settlement'].includes(this.kind) ? this.trip()!.id : null,
         this.editing,
       );
-      if (this.kind === 'trip') this.selectedTrip.set(entry.id);
+      if (this.kind === 'trip') {
+        this.selectTrip(entry.id);
+        this.tripTab.set('overview');
+      }
       this.close();
       this.notice.set('Saved on this device. Changes synchronize when the server is reachable.');
     } catch (e) {
@@ -293,6 +439,17 @@ export class Workspace {
   remove(entry: Entry) {
     if (confirm(`Delete this ${entry.kind}? Its deletion will synchronize to the server.`))
       void this.action(() => this.s.remove(entry), 'Deleted.');
+  }
+  setParticipantActive(entry: Entry, active: boolean) {
+    const verb = active ? 'Restore' : 'Remove';
+    const detail = active
+      ? 'Restore this person to future splits?'
+      : 'Remove this person from future splits? Past expenses and balances will remain.';
+    if (confirm(detail))
+      void this.action(
+        () => this.s.save('participant', { ...entry.body, active }, entry.tripId, entry),
+        `${verb}d ${entry.body['name']}. Changes synchronize when the server is reachable.`,
+      );
   }
   async share(text: string) {
     if (navigator.share) {
@@ -306,20 +463,46 @@ export class Workspace {
     await navigator.clipboard.writeText(text);
     this.notice.set('Copied to clipboard.');
   }
-  async invite(participant: string) {
+  selectTrip(id: string) {
+    this.selectedTrip.set(id);
+    this.invitation = '';
+    this.clearTripExpenseFilters();
+    this.tripExpenseSort = 'added-newest';
+    void this.router.navigate(['/trips'], { queryParams: { trip: id }, replaceUrl: true });
+  }
+  async invite(participant: string | null = null) {
+    this.inviteBusy = true;
     await this.action(async () => {
       await this.s.sync();
       const result = await this.s.invite(this.trip()!.id, participant);
-      this.invitation = `${location.origin}${location.pathname}#/trips?invite=${result.token}`;
-    }, 'Invitation is valid for 24 hours and can be used once.');
+      this.invitation = invitationLink(result.token, location);
+    }, 'Link ready. Share it with one person; opening it adds them after sign-in. Expires in 24 hours.');
+    this.inviteBusy = false;
   }
   async join() {
     await this.action(async () => {
-      let code = this.joinCode.trim();
-      if (code.includes('invite=')) code = code.split('invite=')[1].split('&')[0];
-      await this.s.join(code);
-      this.joinCode = '';
-    }, 'Joined the shared trip.');
+      this.s.incomingInvite.set(invitationToken(this.joinCode));
+      sessionStorage.setItem('moneymate-invite', this.s.incomingInvite());
+      this.lastJoinAttempt = `${this.s.user()?.id}:${this.s.incomingInvite()}`;
+      await this.acceptInvitation();
+    });
+  }
+  async acceptInvitation() {
+    if (this.s.joining() || !this.s.authenticated()) return;
+    this.s.joining.set(true);
+    await this.action(async () => {
+      const trip = await this.s.join(this.s.incomingInvite());
+      this.cancelInvitation();
+      this.selectTrip(trip);
+      this.tripTab.set('overview');
+      this.authOpen = false;
+    }, 'You’ve joined the trip. Your participant is ready.');
+    this.s.joining.set(false);
+  }
+  cancelInvitation() {
+    this.s.incomingInvite.set('');
+    this.joinCode = '';
+    sessionStorage.removeItem('moneymate-invite');
   }
   async revoke(user: string) {
     if (
@@ -377,11 +560,31 @@ export class Workspace {
   async saveSettings(theme: string, currency: string) {
     await this.action(() => this.s.save('settings', { theme, currency }, null, this.settings()));
   }
-  configure() {
-    void this.action(() => this.s.configure(this.endpoint), 'Server endpoint saved.');
-  }
   shareInvitation() {
-    void this.action(() => this.share(this.invitation));
+    void this.action(async () => {
+      if (navigator.share) {
+        try {
+          await navigator.share({
+            title: `Join ${this.trip()?.body['name'] || 'my trip'} in ${this.s.appName()}`,
+            url: this.invitation,
+          });
+          return;
+        } catch (error) {
+          if ((error as Error).name === 'AbortError') return;
+        }
+      }
+      await navigator.clipboard.writeText(this.invitation);
+      this.notice.set('Invitation link copied.');
+    });
+  }
+  copyInvitation() {
+    void this.action(
+      () => navigator.clipboard.writeText(this.invitation),
+      'Invitation link copied.',
+    );
+  }
+  actionLoadSignInMethods() {
+    void this.action(() => this.s.loadSignInMethods());
   }
   copyDraft(p: Pending) {
     void this.action(() => this.share(JSON.stringify(p.operation.body, null, 2)));

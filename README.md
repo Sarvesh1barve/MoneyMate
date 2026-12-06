@@ -8,15 +8,19 @@ An Angular PWA for private personal finances and shared trips, backed by Spring 
 
 ## What is implemented
 
-- Email/password registration and login, BCrypt password hashing, 30-minute bearer sessions, rate limits, logout, `/api/me`, strict CORS, and server-side ownership checks.
+- Email/password registration and login, email password reset when SMTP is configured, BCrypt password hashing, 30-minute bearer sessions, optional remembered sign-in for 30 days with a browser-held non-extractable key, optional passkeys for device verification, rate limits, logout, `/api/me`, strict CORS, and server-side ownership checks.
 - Private income, expenses, transfers, optional accounts, calculated balances, default/custom categories and subcategories, fixed daily/weekly/monthly and category/trip budgets, dashboard charts, search/filter/sort/edit/duplicate/soft delete, future-dated upcoming entries, and light/dark/system themes.
-- Shared trips/groups/events/households, named participants, owner-managed single-use invitations, membership revocation, expense editing, five split methods, deterministic rounding, balances, reduced settlement suggestions, Pending/Paid/Confirmed/Cancelled records, and activity history.
+- Multiple shared trips/groups/events/households, named people without accounts managed by any trip member, owner-managed single-use invitations that can create a linked participant when accepted, membership revocation, expense editing, an Expenses tab with added-time order and search/payer/date filters, five split methods, deterministic rounding, plain-language “who pays whom” balances and split details, reduced settlement suggestions, Pending/Paid/Confirmed/Cancelled records, and activity history.
 - Per-user IndexedDB caches, atomic local writes/outbox, operation-ID deduplication, optimistic versions, tombstones, retained conflict drafts with explicit resolution, automatic polling/reconnect sync and Sync Now.
 - GitHub Pages `/MoneyMate/` build, installable PWA shell, mobile bottom navigation, runtime API configuration, tests and a frontend-only deployment workflow.
 
 The repository was empty when inspected. There was no previous UI, storage code, integration, framework, test suite, or deployment to preserve. This implementation was created on `feat/self-hosted-multiuser`. See [architecture and ownership rules](docs/ARCHITECTURE.md), [API reference](docs/API.md), and [verification results](docs/VERIFICATION.md).
 
 ## 1. Frontend development
+
+The Pages workflow reads the public backend origin from the repository Actions variable `MONEYMATE_API_URL` and writes it to the published `config.json`. The app uses this configured URL automatically, including when an older URL was saved in the browser. After changing the variable, rerun the Pages workflow. Keep the laptop backend and the matching ngrok tunnel running. The app does not display the URL or offer a manual connection form. The browser still needs the public URL internally to call the API.
+
+Password reset emails require an SMTP account on the laptop backend. Add `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, and `FRONTEND_URL` to the ignored `backend/.env`, using `backend/.env.example` as a template. Use an SMTP app password or provider credential, never your normal account password. Port 587 requires STARTTLS. Restart Spring Boot after changing these settings. The reset link expires in 15 minutes, works once, and revokes all sessions, remembered devices, and passkeys. If SMTP is not configured, the UI reports that email reset is unavailable. Neither SMTP credentials nor reset tokens belong in GitHub Pages variables. Passwords must be 8–64 characters and no more than 72 UTF-8 bytes for BCrypt; unique passphrases of 12 or more characters are recommended.
 
 Prerequisites: Node **22.14 or a newer supported Node 22 release**, npm, Java **21**, and PostgreSQL **17** for your durable database. Maven is downloaded by the committed wrapper; Docker is not required. Tests launch a disposable native PostgreSQL instance automatically and do not use your real database.
 
@@ -26,10 +30,11 @@ In PowerShell:
 cd D:\MoneyMate\frontend
 npm.cmd ci
 npm.cmd test
+node scripts/set-api.mjs http://localhost:8080
 npm.cmd start
 ```
 
-Open `http://localhost:4200`. In **Connect your backend**, save `http://localhost:8080`. Production endpoints must use HTTPS. The sign-in form stays disabled until an API origin is configured.
+Open `http://localhost:4200`. For local development, the command above writes the local API origin to `frontend/public/config.json`; do not commit this local change. Production endpoints must use HTTPS. The sign-in form stays disabled until an API origin is configured by the build.
 
 ## 2. Native PostgreSQL setup
 
@@ -82,7 +87,7 @@ cd D:\MoneyMate\backend
 java -jar target\moneymate-1.0.0.jar
 ```
 
-The backend binds to `127.0.0.1` by default. Its only required secret is the PostgreSQL password; bearer sessions are random and stored hashed, so there is no signing key to invent or hard-code. Passwords, tokens, database files, backups, and local environment files must remain outside Git.
+The backend binds to `127.0.0.1` by default. The PostgreSQL password is required; SMTP credentials are required only for email recovery. Bearer sessions are random and stored hashed, so there is no signing key to invent or hard-code. Passwords, tokens, database files, backups, and local environment files must remain outside Git.
 
 ## 4. HTTPS ngrok tunnel
 
@@ -114,7 +119,7 @@ CORS_ORIGINS=http://localhost:4200,https://sarvesh1barve.github.io
 
 An origin contains **no repository path**. Restart Spring after changing this variable. Do not set wildcard origins. Requests use an Authorization header and `credentials: omit`, so blocked third-party cookies do not prevent authentication.
 
-Users can set/replace the API origin in the app. Changing servers requires resolving pending operations and clears the current local workspace. For a default origin in a local build:
+The published GitHub Pages app uses the `MONEYMATE_API_URL` Actions variable automatically; change that variable and rerun the Pages workflow when the tunnel URL changes. There is no endpoint control in the app. For a local build:
 
 ```powershell
 cd D:\MoneyMate\frontend
@@ -130,7 +135,11 @@ The workflow uploads **only** `frontend/dist/frontend/browser`; no backend, data
 
 `https://sarvesh1barve.github.io/MoneyMate/#/trips`
 
-In the repository’s **Settings → Pages**, choose **GitHub Actions** as the build source. Optionally set repository **Actions variable** `MONEYMATE_API_URL` to the HTTPS ngrok origin. This is not a secret. With no variable, the app asks each user to configure the origin.
+In the repository’s **Settings → Pages**, choose **GitHub Actions** as the build source. Set repository **Actions variable** `MONEYMATE_API_URL` to the HTTPS ngrok origin. This is not a secret. Without this variable, the published app cannot connect or register users.
+
+For a different sharing address, a domain or subdomain you control can point to GitHub Pages. Set that address as the Pages custom domain, enable HTTPS, set `MONEYMATE_BASE_HREF` to `/` if the site is served from the domain root, and redeploy. Update the laptop's `FRONTEND_URL` for password reset links and add the new **origin** to `CORS_ORIGINS`, then restart Spring. Existing passkeys are bound to the old site origin and must be registered again on the new address. A simple redirect or URL shortener can be used for sharing without changing the app's origin, but the browser will show the destination after opening it. A custom frontend address does not conceal the API URL: browsers must know where to send requests. Keep that endpoint public, and keep private data protected by authentication and server authorization.
+
+Authentication attempts are limited in PostgreSQL across backend restarts; login errors avoid confirming whether an email exists. The API does not store readable passwords or bearer tokens, and sends private responses with `Cache-Control: no-store`. Backups still contain private financial data and password hashes, so protect them and the laptop with disk encryption and restricted access. No internet-facing app can guarantee that its URL or JavaScript is secret.
 
 After reviewing and committing the implementation, push the feature branch:
 
@@ -139,7 +148,7 @@ cd D:\MoneyMate
 git push -u origin feat/self-hosted-multiuser
 ```
 
-The first push made `feat/self-hosted-multiuser` the remote default branch; there is currently no `main` branch. The site was published using **Frontend to GitHub Pages → Run workflow** on the feature branch. Continue using that manual workflow until a reviewed `main` branch is established. Once `main` exists, frontend changes pushed to it trigger deployment automatically. No history was rewritten. See [operations](docs/OPERATIONS.md) for CLI deployment commands and updating the tunnel origin.
+The first push made `feat/self-hosted-multiuser` the remote default branch; there is currently no `main` branch. The trip and sign-in improvements live on `feat/trip-invites-device-login`. Publish the site using **Frontend to GitHub Pages → Run workflow** on that feature branch. Continue using that manual workflow until a reviewed `main` branch is established. Once `main` exists, frontend changes pushed to it trigger deployment automatically. No history was rewritten. See [operations](docs/OPERATIONS.md) for CLI deployment commands and updating the tunnel origin.
 
 Local production preview, including `/MoneyMate/`, manifest and service worker:
 
@@ -154,23 +163,25 @@ Open `http://localhost:4200/MoneyMate/`. Installation is offered by supporting b
 ## 7. Two-user walkthrough
 
 1. With Spring, PostgreSQL, and (for remote users) ngrok running, open the frontend in two separate browser profiles.
-2. Configure the same API origin. Register Alice and Bob using different emails and passwords of at least 12 characters. No email is sent.
+2. Confirm the deployed API origin is configured through `MONEYMATE_API_URL`. Register Alice and Bob using different emails and passwords of at least 8 characters. Use unique passphrases of 12 or more characters when possible. No registration email is sent.
 3. Alice adds a personal expense. Sync Bob: Alice’s personal entry must not appear.
 4. Alice creates a group and adds Bob as a named participant. This alone grants no access.
-5. Alice chooses **Participants → Invite**, shares the single-use link/code manually, and Bob uses **Join a trip** after signing in.
+5. Alice chooses **Invite someone**, shares the single-use link, and Bob opens it. After signing in or registering, Bob is added to that trip automatically. The owner can also create a link for a previously named participant when they want that person's earlier share linked to an account.
 6. Alice adds ₹100 paid by Alice, split equally. Bob adds ₹40 paid by Bob, split equally. Sync both: Bob owes Alice ₹30.
+   Bob can also add Grandmother by name without creating an account for her. She appears in equal splits by default. Removing her excludes her from new expenses while preserving earlier shares and balances; Bob or Alice can restore her.
 7. Stop Spring, add a ₹20 expense as Alice locally, and observe **Server unavailable** with the draft visible. Restart Spring and Sync Now: it appears exactly once for both; Bob now owes ₹40.
 8. Record a settlement as Pending, explicitly mark Paid, then confirm receipt as Alice. Only confirmation clears the balance.
 9. Refresh: cached entries persist. Sign in again to synchronize because credentials are memory-only. Remove Bob’s membership as owner and sync Bob; that trip disappears and writes are denied.
 
 ## 8. Automated browser verification
 
-The test-only launcher starts a disposable PostgreSQL cluster and Spring at localhost:8080. It has no real financial data. It watches `.local/pause-api` to let the browser test close/restart the actual Spring context while preserving PostgreSQL. Never use this launcher as your production backend.
+The test-only launcher starts a disposable PostgreSQL cluster and Spring on a separate port, `localhost:8081`. It has no real financial data. It watches `.local/pause-api-8081` to let the browser test close/restart its Spring context while preserving its PostgreSQL database. Never use this launcher as your production backend.
 
 Terminal A:
 
 ```powershell
 cd D:\MoneyMate\backend
+$env:MM_TEST_PORT='8081'
 .\mvnw.cmd test-compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java '-Dexec.mainClass=com.moneymate.BrowserTestServer' '-Dexec.classpathScope=test'
 ```
 
@@ -178,13 +189,14 @@ Terminal B, after `/api/health` responds:
 
 ```powershell
 cd D:\MoneyMate\frontend
+$env:MM_TEST_PORT='8081'
 npm.cmd ci
 npx.cmd playwright install chromium
 npm.cmd run build:pages
 npm.cmd run test:e2e
 ```
 
-The test serves the real production build under `/MoneyMate/`, opens isolated browser contexts, and checks private data, invitations, shared expenses, settlement totals, real backend interruption/restart, refresh persistence, mobile layout and the offline service-worker shell. See [verification results](docs/VERIFICATION.md) for the precise result and remaining deployment checks.
+The test serves the real production build under `/MoneyMate/`, opens isolated browser contexts, and checks private data, invitations, shared expenses, settlement totals, real test-backend interruption/restart, refresh persistence, mobile layout and the offline service-worker shell. See [verification results](docs/VERIFICATION.md) for the precise result and remaining deployment checks.
 
 ## 9. Backup and restore
 
@@ -219,6 +231,8 @@ Stop the live backend before switching its `DB_URL` to the recovered database. K
 
 ## Limitations and operational expectations
 
-This is a small laptop-hosted application, with 30-second refresh rather than instant realtime. Password recovery, email verification, automatic session renewal, recurring budgets, attachments, cross-currency conversions, and bank/payment integration are not implemented. Money supports one payer per expense; its stored payer-array model allows a later extension. Settlement suggestions reduce transfers but do not claim a globally minimal transfer count. Full snapshots and indefinitely retained tombstones/operation IDs favor safety for a small group over large-scale efficiency.
+This is a small laptop-hosted application, with 30-second refresh rather than instant realtime. Password recovery, email verification, recurring budgets, attachments, cross-currency conversions, and bank/payment integration are not implemented. Money supports one payer per expense; its stored payer-array model allows a later extension. Settlement suggestions reduce transfers but do not claim a globally minimal transfer count. Full snapshots and indefinitely retained tombstones/operation IDs favor safety for a small group over large-scale efficiency.
+
+On a personal phone or computer, select **Keep me signed in on this device for 30 days** when registering or signing in. The app stores a non-extractable device key in browser IndexedDB and uses it to obtain short-lived sessions; it does not store a bearer token in localStorage or the service worker. Sign out to remove that browser's remembered access and cached workspace. The owner can remove any remembered device or passkey in Settings. Without remembered sign-in, a page refresh or 30-minute session expiry requires password or passkey sign-in. If a tunnel URL changes, update `MONEYMATE_API_URL` and redeploy; existing passkeys stay tied to the Pages origin, but a remembered browser key must be recreated for the new API origin. Passkeys use the device's Face ID, Touch ID, fingerprint, PIN, or screen lock as available. The backend receives a signed assertion, never biometric data. Add a passkey in Settings soon after a password or passkey sign-in. iPhone passkey behavior has not been physically tested here.
 
 GitHub Pages deployment, the persistent PostgreSQL 17.11 database, and the ngrok HTTPS health check were verified on this laptop. Remote two-device use and backup recovery remain separate operational checks; see the [verification report](docs/VERIFICATION.md). Background services do not restart automatically after Windows restarts.

@@ -7,18 +7,29 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.upokecenter.cbor.CBORObject;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import java.util.*;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.security.interfaces.ECPublicKey;
+import java.security.spec.ECGenParameterSpec;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.mockito.ArgumentCaptor;
+import static org.mockito.Mockito.*;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
-@SpringBootTest
+@SpringBootTest(properties = {"spring.mail.host=localhost", "moneymate.reset-from=MoneyMate <test@example.invalid>"})
 @AutoConfigureMockMvc(
     print = org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint.NONE)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -44,6 +55,7 @@ class IntegrationTest {
   @Autowired ObjectMapper json;
   @Autowired Auth auth;
   @Autowired Records records;
+  @MockitoBean JavaMailSender mailSender;
   Auth.Session a, b, c;
 
   @BeforeAll
@@ -66,12 +78,136 @@ class IntegrationTest {
     return new Records.Operation(UUID.randomUUID(), id, kind, trip, version, false, body);
   }
 
+  @Test
+  void emailedPasswordResetIsSingleUseAndRevokesSessions() throws Exception {
+    var account = auth.register(new Auth.Credentials("reset-user@test.invalid", "Original-long-password!", "Reset User"));
+    var unknown = postJson("/auth/password-reset/request", body("email", "missing@test.invalid"), null, 200);
+    var known = postJson("/auth/password-reset/request", body("email", "reset-user@test.invalid"), null, 200);
+    assertEquals(unknown.path("message").asText(), known.path("message").asText());
+    ArgumentCaptor<SimpleMailMessage> captured = ArgumentCaptor.forClass(SimpleMailMessage.class);
+    verify(mailSender, times(1)).send(captured.capture());
+    String message = captured.getValue().getText();
+    String token = message.substring(message.indexOf("token=") + 6).split("\\s")[0];
+    assertEquals(43, token.length());
+    records.database().update("update password_reset set expires_at=now()-interval '1 second' where user_id=?", account.user().id());
+    postJson("/auth/password-reset/confirm", body("token", token, "password", "Replacement-password!"), null, 400);
+    postJson("/auth/password-reset/request", body("email", "reset-user@test.invalid"), null, 200);
+    verify(mailSender, times(2)).send(captured.capture());
+    message = captured.getAllValues().getLast().getText();
+    token = message.substring(message.indexOf("token=") + 6).split("\\s")[0];
+    postJson("/auth/password-reset/confirm", body("token", token + "x", "password", "Replacement-password!"), null, 400);
+    postJson("/auth/password-reset/confirm", body("token", token, "password", "short7!"), null, 400);
+    postJson("/auth/password-reset/confirm", body("token", token, "password", "NewPass8"), null, 200);
+    postJson("/auth/password-reset/confirm", body("token", token, "password", "Another-long-password!"), null, 400);
+    mvc.perform(get("/api/me").header("Authorization", "Bearer " + account.token())).andExpect(status().isUnauthorized());
+    postJson("/auth/login", body("email", "reset-user@test.invalid", "password", "Original-long-password!"), null, 401);
+    postJson("/auth/login", body("email", "reset-user@test.invalid", "password", "NewPass8"), null, 200);
+  }
+
+  @Test
+  void eightCharacterPasswordAndPersistentRateLimit() throws Exception {
+    String email = "eight-" + UUID.randomUUID() + "@test.invalid";
+    postJson("/auth/register", body("email", email, "password", "short7!", "name", "Eight"), null, 400);
+    postJson("/auth/register", body("email", email, "password", "NewPass8", "name", "Eight"), null, 200);
+    postJson("/auth/login", body("email", email, "password", "NewPass8"), null, 200);
+
+    String bucket = "durable:" + UUID.randomUUID();
+    auth.throttle(bucket, 2);
+    auth.throttle(bucket, 2);
+    assertThrows(ApiError.class, () -> new Auth(records.database()).throttle(bucket, 2));
+    records.database().update("update auth_rate_limit set window_start=now()-interval '2 minutes' where bucket_hash=?", Auth.hash(bucket));
+    new Auth(records.database()).throttle(bucket, 2);
+  }
+
   JsonNode postJson(String path, Object body, Auth.Session session, int status) throws Exception {
     var req =
         post("/api" + path).contentType("application/json").content(json.writeValueAsBytes(body));
     if (session != null) req.header("Authorization", "Bearer " + session.token());
     MvcResult result = mvc.perform(req).andExpect(status().is(status)).andReturn();
     return json.readTree(result.getResponse().getContentAsString());
+  }
+
+  JsonNode postOrigin(String path, Object body, Auth.Session session, int expected) throws Exception {
+    var request = post("/api" + path).contentType("application/json").header("Origin", "https://sarvesh1barve.github.io")
+        .content(json.writeValueAsBytes(body));
+    if (session != null) request.header("Authorization", "Bearer " + session.token());
+    var result = mvc.perform(request).andReturn();
+    if (result.getResponse().getStatus() != expected)
+      throw new AssertionError(path + " returned " + result.getResponse().getStatus() + ": " + result.getResponse().getContentAsString() + " / " + result.getResolvedException());
+    return json.readTree(result.getResponse().getContentAsString());
+  }
+
+  static String b64(byte[] bytes) { return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes); }
+  static byte[] sha(byte[] bytes) { try { return MessageDigest.getInstance("SHA-256").digest(bytes); } catch (GeneralSecurityException e) { throw new IllegalStateException(e); } }
+
+  @Test
+  void generalInvitationCreatesParticipantAndGrantsOnlyThatTrip() throws Exception {
+    UUID[] first = trip(), second = trip();
+    int prior = records.database().queryForObject("select count(*) from record where trip_id=? and kind='participant'", Integer.class, first[0]);
+    String token = postJson("/trips/" + first[0] + "/invitations", body("participantId", null), a, 200).path("token").asText();
+    postJson("/invitations/join", body("token", token), c, 200);
+    assertEquals(prior + 1, records.database().queryForObject("select count(*) from record where trip_id=? and kind='participant'", Integer.class, first[0]));
+    assertTrue(sync(c).toString().contains(first[0].toString()));
+    assertFalse(sync(c).toString().contains(second[0].toString()));
+    postJson("/invitations/join", body("token", token), c, 200);
+    postJson("/invitations/join", body("token", token), b, 400);
+    mvc.perform(delete("/api/trips/" + first[0] + "/members/" + c.user().id()).header("Authorization", "Bearer " + a.token()))
+       .andExpect(status().isOk());
+    assertFalse(sync(c).toString().contains(first[0].toString()));
+    postJson("/invitations/join", body("token", token), c, 400);
+  }
+
+  @Test
+  void rememberedDeviceUsesSignedSingleUseChallengesAndCanBeRevoked() throws Exception {
+    Auth.Session fresh = auth.login(new Auth.Credentials("alice@test.invalid", "A-long-test-password!", "Alice"));
+    var generator = KeyPairGenerator.getInstance("EC"); generator.initialize(new ECGenParameterSpec("secp256r1"));
+    var key = generator.generateKeyPair(); UUID id = UUID.randomUUID();
+    postOrigin("/auth/devices", body("id", id, "publicKey", b64(key.getPublic().getEncoded()), "name", "Test phone"), fresh, 200);
+    var challenge = postOrigin("/auth/device/challenge", body("deviceId", id), null, 200);
+    var signer = Signature.getInstance("SHA256withECDSAinP1363Format"); signer.initSign(key.getPrivate());
+    signer.update(challenge.path("challenge").asText().getBytes(StandardCharsets.UTF_8));
+    var proof = body("deviceId", id, "challengeId", challenge.path("challengeId").asText(), "signature", b64(signer.sign()));
+    var session = postOrigin("/auth/device/verify", proof, null, 200);
+    assertEquals(a.user().id().toString(), session.path("user").path("id").asText());
+    postOrigin("/auth/device/verify", proof, null, 401);
+    postOrigin("/auth/passkeys/options", body(), new Auth.Session(session.path("token").asText(), a.user(), java.time.Instant.now()), 403);
+    mvc.perform(delete("/api/auth/devices/" + id).header("Authorization", "Bearer " + fresh.token()))
+      .andExpect(status().isOk());
+    postOrigin("/auth/device/challenge", body("deviceId", id), null, 401);
+    mvc.perform(get("/api/me").header("Authorization", "Bearer " + session.path("token").asText()))
+      .andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  void passkeyCeremoniesRequireVerifiedDeviceAndRejectReplay() throws Exception {
+    Auth.Session fresh = auth.login(new Auth.Credentials("alice@test.invalid", "A-long-test-password!", "Alice"));
+    var generator = KeyPairGenerator.getInstance("EC"); generator.initialize(new ECGenParameterSpec("secp256r1"));
+    var key = generator.generateKeyPair();
+    var registration = postOrigin("/auth/passkeys/options", body(), fresh, 200);
+    String id = b64(sha(UUID.randomUUID().toString().getBytes(StandardCharsets.UTF_8)));
+    var ec = (ECPublicKey) key.getPublic();
+    byte[] x = Arrays.copyOfRange(ec.getW().getAffineX().toByteArray(), Math.max(0, ec.getW().getAffineX().toByteArray().length-32), ec.getW().getAffineX().toByteArray().length);
+    byte[] y = Arrays.copyOfRange(ec.getW().getAffineY().toByteArray(), Math.max(0, ec.getW().getAffineY().toByteArray().length-32), ec.getW().getAffineY().toByteArray().length);
+    CBORObject cose = CBORObject.NewMap().Add(1,2).Add(3,-7).Add(-1,1).Add(-2,x).Add(-3,y);
+    byte[] rp = sha("sarvesh1barve.github.io".getBytes(StandardCharsets.UTF_8));
+    var authData = ByteBuffer.allocate(32+1+4+16+2+32+cose.EncodeToBytes().length);
+    authData.put(rp).put((byte)0x45).putInt(0).put(new byte[16]).putShort((short)32).put(Base64.getUrlDecoder().decode(id)).put(cose.EncodeToBytes());
+    byte[] client = json.writeValueAsBytes(body("type", "webauthn.create", "challenge", registration.path("options").path("publicKey").path("challenge").asText(), "origin", "https://sarvesh1barve.github.io", "crossOrigin", false));
+    byte[] attestation = CBORObject.NewMap().Add("fmt", "none").Add("attStmt", CBORObject.NewMap()).Add("authData", authData.array()).EncodeToBytes();
+    var credential = body("id", id, "rawId", id, "type", "public-key", "response", body("clientDataJSON", b64(client), "attestationObject", b64(attestation), "transports", List.of("internal")), "clientExtensionResults", body());
+    postOrigin("/auth/passkeys", body("challengeId", registration.path("challengeId").asText(), "credential", credential, "name", "Test biometric"), fresh, 200);
+    var login = postOrigin("/auth/passkey/options", body(), null, 200);
+    byte[] data = ByteBuffer.allocate(37).put(rp).put((byte)0x05).putInt(1).array();
+    byte[] loginClient = json.writeValueAsBytes(body("type", "webauthn.get", "challenge", login.path("options").path("publicKey").path("challenge").asText(), "origin", "https://sarvesh1barve.github.io", "crossOrigin", false));
+    var signer = Signature.getInstance("SHA256withECDSA"); signer.initSign(key.getPrivate());
+    signer.update(data); signer.update(sha(loginClient));
+    var assertion = body("id", id, "rawId", id, "type", "public-key", "response", body("clientDataJSON", b64(loginClient), "authenticatorData", b64(data), "signature", b64(signer.sign()), "userHandle", b64(a.user().id().toString().getBytes(StandardCharsets.UTF_8))), "clientExtensionResults", body());
+    var proof = body("challengeId", login.path("challengeId").asText(), "credential", assertion);
+    assertEquals(a.user().id().toString(), postOrigin("/auth/passkey/verify", proof, null, 200).path("user").path("id").asText());
+    postOrigin("/auth/passkey/verify", proof, null, 401);
+    mvc.perform(delete("/api/auth/passkeys/"+id).header("Authorization", "Bearer "+fresh.token())).andExpect(status().isOk());
+    var another = postOrigin("/auth/passkey/options", body(), null, 200);
+    postOrigin("/auth/passkey/verify", body("challengeId", another.path("challengeId").asText(), "credential", assertion), null, 401);
   }
 
   JsonNode sync(Auth.Session session) throws Exception {
@@ -138,6 +274,26 @@ class IntegrationTest {
             List.of(
                 body("participantId", trip[1], "value", 1),
                 body("participantId", trip[2], "value", 1))));
+  }
+
+  @Test
+  void expenseCreationTimeSurvivesEditsAndIsReturnedInSnapshots() throws Exception {
+    UUID[] t = trip();
+    var initial = expense(t, t[1], 10000);
+    var created = postJson("/sync", initial, a, 200);
+    String createdAt = created.path("createdAt").asText();
+    assertFalse(createdAt.isBlank());
+    var changed = initial.body().deepCopy().put("description", "Dinner corrected");
+    var edited = postJson("/sync", op("expense", initial.id(), t[0], 1, changed), a, 200);
+    assertEquals(createdAt, edited.path("createdAt").asText());
+    assertEquals(createdAt, records.find(initial.id()).createdAt());
+    boolean found = false;
+    for (JsonNode record : sync(a).path("records"))
+      if (record.path("id").asText().equals(initial.id().toString())) {
+        assertEquals(createdAt, record.path("createdAt").asText());
+        found = true;
+      }
+    assertTrue(found);
   }
 
   @Test
@@ -245,9 +401,9 @@ class IntegrationTest {
     assertTrue(sync(a).toString().contains(t[2].toString()));
     postJson(
         "/sync",
-        op("participant", UUID.randomUUID(), t[0], 0, body("name", "Unauthorized invite target")),
+        op("participant", UUID.randomUUID(), t[0], 0, body("name", "Unlinked guest")),
         b,
-        403);
+        200);
     mvc.perform(
             delete("/api/trips/" + t[0] + "/members/" + b.user().id())
                 .header("Authorization", "Bearer " + a.token()))
@@ -256,6 +412,43 @@ class IntegrationTest {
     postJson("/sync", expense, b, 403);
     postJson("/sync", expense(t, t[2], 1), b, 403);
     assertFalse(sync(c).toString().contains(t[0].toString()));
+  }
+
+  @Test
+  void tripMembersManageUnlinkedPeopleWithoutLosingTheirBalances() throws Exception {
+    UUID[] trip = trip();
+    postJson("/invitations/join", body("token", invite(trip)), b, 200);
+    UUID elder = UUID.randomUUID();
+    postJson("/sync", op("participant", elder, trip[0], 0, body("name", "Grandmother")), c, 403);
+    var created = postJson("/sync", op("participant", elder, trip[0], 0, body("name", "Grandmother")), b, 200);
+    assertTrue(created.path("body").path("active").asBoolean());
+    var linkedEdit = body("name", "Changed owner", "active", true);
+    postJson("/sync", op("participant", trip[1], trip[0], 1, linkedEdit), b, 403);
+
+    UUID expenseId = UUID.randomUUID();
+    var dinner = body(
+        "description", "Family dinner", "date", "2026-10-01", "currency", "INR",
+        "amount", 10000, "payerId", trip[1], "method", "EQUAL", "parts",
+        List.of(body("participantId", trip[1], "value", 1),
+            body("participantId", trip[2], "value", 1),
+            body("participantId", elder, "value", 1)));
+    var saved = postJson("/sync", op("expense", expenseId, trip[0], 0, dinner), b, 200);
+    assertEquals(10000, saved.path("body").path("allocations").findValues("amount")
+        .stream().mapToLong(JsonNode::asLong).sum());
+
+    postJson("/sync", op("participant", elder, trip[0], 1,
+        body("name", "Grandmother", "active", false)), b, 200);
+    assertFalse(records.find(elder).body().path("active").asBoolean());
+    assertTrue(records.net(trip[0]).get(elder) < 0);
+    assertTrue(sync(a).toString().contains(elder.toString()));
+    postJson("/sync", op("expense", UUID.randomUUID(), trip[0], 0, dinner), a, 400);
+    postJson("/trips/" + trip[0] + "/invitations", body("participantId", elder), a, 400);
+
+    dinner.put("description", "Family dinner corrected");
+    postJson("/sync", op("expense", expenseId, trip[0], 1, dinner), b, 200);
+    postJson("/sync", op("participant", elder, trip[0], 2,
+        body("name", "Grandmother", "active", true)), b, 200);
+    assertTrue(records.find(elder).body().path("active").asBoolean());
   }
 
   @Test

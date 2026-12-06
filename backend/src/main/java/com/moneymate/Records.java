@@ -22,6 +22,7 @@ public class Records {
       long version,
       boolean deleted,
       JsonNode body,
+      String createdAt,
       String updatedAt) {}
 
   public record Operation(
@@ -69,6 +70,7 @@ public class Records {
         r.getLong("version"),
         r.getBoolean("deleted"),
         parse(r.getString("body")),
+        r.getTimestamp("created_at").toInstant().toString(),
         r.getTimestamp("updated_at").toInstant().toString());
   }
 
@@ -235,7 +237,6 @@ public class Records {
           "Another change exists. Review it before applying yours.",
           old == null ? Map.of() : old);
     if (op.kind.equals("trip") && old != null) owner(trip, user);
-    if (op.kind.equals("participant")) owner(trip, user);
     if (op.deleted && old == null) throw new ApiError(400, "Cannot delete a missing record.");
     if (op.deleted && op.kind.equals("settlement"))
       throw new ApiError(400, "Cancel a settlement to keep its history.");
@@ -289,11 +290,17 @@ public class Records {
           user,
           participant);
     }
+    if (op.kind.equals("participant") && (op.deleted || !body.path("active").asBoolean(true)))
+      db.update("update invitation set used_at=now() where trip_id=? and participant_id=? and used_at is null",
+          trip, op.id);
     if (trip != null)
       activity(
           trip,
           user,
-          (op.deleted ? "Deleted " : old == null ? "Created " : "Updated ") + op.kind,
+          op.kind.equals("participant") && old != null && !op.deleted
+              && old.body.path("active").asBoolean(true) != body.path("active").asBoolean(true)
+                  ? (body.path("active").asBoolean(true) ? "Restored participant" : "Removed participant")
+                  : (op.deleted ? "Deleted " : old == null ? "Created " : "Updated ") + op.kind,
           op.id);
     Entry result = find(op.id);
     db.update(
@@ -349,6 +356,12 @@ public class Records {
                 : e.ownerId.equals(user) && e.tripId == null),
         "Invalid " + kind + " reference.");
     return e;
+  }
+
+  static boolean containsParticipant(JsonNode parts, UUID id) {
+    for (JsonNode part : parts)
+      if (id.toString().equals(part.path("participantId").asText())) return true;
+    return false;
   }
 
   void optionalReference(JsonNode body, String key, String kind, UUID user) {
@@ -447,6 +460,17 @@ public class Records {
       }
       case "participant" -> {
         text(b, "name", 80);
+        if (!b.has("active"))
+          b.put("active", old == null || old.body.path("active").asBoolean(true));
+        ApiError.require(b.path("active").isBoolean(), "Participant status is invalid.");
+        boolean linked = db.queryForObject(
+            "select count(*) from membership where trip_id=? and participant_id=?",
+            Integer.class, op.tripId, op.id) > 0;
+        if (linked) {
+          owner(op.tripId, user);
+          ApiError.require(b.path("active").asBoolean(),
+              "Remove account access before removing this participant.");
+        }
         if (old == null)
           ApiError.require(
               db.queryForObject(
@@ -466,13 +490,16 @@ public class Records {
         ApiError.require(
             trip.body.path("currency").equals(b.path("currency")), "Currency must match the trip.");
         Entry payer = reference(uuid(b, "payerId"), "participant", user, op.tripId);
-        ApiError.require(!payer.deleted, "Payer is inactive.");
+        ApiError.require(!payer.deleted && (payer.body.path("active").asBoolean(true)
+            || (old != null && old.body.path("payerId").asText().equals(payer.id.toString()))),
+            "Payer is inactive.");
         ApiError.require(b.path("parts").isArray(), "Choose split participants.");
         var parts = new ArrayList<Money.Part>();
         for (JsonNode part : b.path("parts")) {
           UUID id = uuid(part, "participantId");
-          ApiError.require(
-              !reference(id, "participant", user, op.tripId).deleted,
+          Entry participant = reference(id, "participant", user, op.tripId);
+          ApiError.require(!participant.deleted && (participant.body.path("active").asBoolean(true)
+              || (old != null && containsParticipant(old.body.path("parts"), id))),
               "Split participant is inactive.");
           parts.add(new Money.Part(id, number(part, "value", 0, Money.MAX)));
         }

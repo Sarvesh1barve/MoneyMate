@@ -33,7 +33,7 @@ class Security {
         .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(
             a ->
-                a.requestMatchers("/api/auth/login", "/api/auth/register", "/api/health")
+                a.requestMatchers("/api/auth/login", "/api/auth/register", "/api/auth/password-reset/request", "/api/auth/password-reset/confirm", "/api/health", "/api/auth/device/challenge", "/api/auth/device/verify", "/api/auth/passkey/options", "/api/auth/passkey/verify")
                     .permitAll()
                     .anyRequest()
                     .authenticated())
@@ -55,6 +55,9 @@ class Security {
                   HttpServletRequest request, HttpServletResponse response, FilterChain chain)
                   throws IOException, ServletException {
                 response.setHeader("Cache-Control", "no-store");
+                response.setHeader("Referrer-Policy", "no-referrer");
+                response.setHeader("X-Content-Type-Options", "nosniff");
+                response.setHeader("X-Frame-Options", "DENY");
                 HttpServletRequest bounded = request;
                 if (request.getMethod().equals("POST")) {
                   byte[] body = request.getInputStream().readNBytes(65537);

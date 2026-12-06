@@ -21,6 +21,7 @@ const entry = (kind: string, id: string, body: any, tripId: string | null = null
   body,
   version: 1,
   deleted: false,
+  createdAt: '',
   updatedAt: '',
 });
 test('minor units preserve precision and currencies', () => {
@@ -186,6 +187,8 @@ test('only confirmed settlements change net balances', () => {
       'trip',
     ),
   ];
+  assert.deepEqual(settlements(tripBalances(rows, 'trip')), [{ from: 'b', to: 'a', amount: 5000 }]);
+  rows[1].body['active'] = false;
   assert.deepEqual(settlements(tripBalances(rows, 'trip')), [{ from: 'b', to: 'a', amount: 5000 }]);
   const payment = entry(
     'settlement',

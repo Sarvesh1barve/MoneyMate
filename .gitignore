@@ -17,6 +17,7 @@ backups/
 data/
 playwright-report/
 test-results/
+.playwright-cli/
 application-local.*
 frontend/public/config.local.json
 .DS_Store
