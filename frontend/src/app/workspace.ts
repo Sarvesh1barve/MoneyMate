@@ -44,6 +44,7 @@ export class Workspace {
   resetToken = '';
   email = '';
   password = '';
+  resetConfirmPassword = '';
   name = '';
   endpoint = '';
   search = '';
@@ -283,10 +284,15 @@ export class Workspace {
     this.saving.set(false);
   }
   async confirmPasswordReset() {
+    if (this.password !== this.resetConfirmPassword) {
+      this.notice.set('The new passwords do not match.');
+      return;
+    }
     this.saving.set(true);
     await this.action(async () => {
       await this.s.confirmPasswordReset(this.resetToken, this.password);
       this.password = '';
+      this.resetConfirmPassword = '';
       this.resetToken = '';
       this.authOpen = true;
       await this.router.navigate(['/home'], { replaceUrl: true });

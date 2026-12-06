@@ -96,11 +96,27 @@ class IntegrationTest {
     message = captured.getAllValues().getLast().getText();
     token = message.substring(message.indexOf("token=") + 6).split("\\s")[0];
     postJson("/auth/password-reset/confirm", body("token", token + "x", "password", "Replacement-password!"), null, 400);
-    postJson("/auth/password-reset/confirm", body("token", token, "password", "Replacement-password!"), null, 200);
+    postJson("/auth/password-reset/confirm", body("token", token, "password", "short7!"), null, 400);
+    postJson("/auth/password-reset/confirm", body("token", token, "password", "NewPass8"), null, 200);
     postJson("/auth/password-reset/confirm", body("token", token, "password", "Another-long-password!"), null, 400);
     mvc.perform(get("/api/me").header("Authorization", "Bearer " + account.token())).andExpect(status().isUnauthorized());
     postJson("/auth/login", body("email", "reset-user@test.invalid", "password", "Original-long-password!"), null, 401);
-    postJson("/auth/login", body("email", "reset-user@test.invalid", "password", "Replacement-password!"), null, 200);
+    postJson("/auth/login", body("email", "reset-user@test.invalid", "password", "NewPass8"), null, 200);
+  }
+
+  @Test
+  void eightCharacterPasswordAndPersistentRateLimit() throws Exception {
+    String email = "eight-" + UUID.randomUUID() + "@test.invalid";
+    postJson("/auth/register", body("email", email, "password", "short7!", "name", "Eight"), null, 400);
+    postJson("/auth/register", body("email", email, "password", "NewPass8", "name", "Eight"), null, 200);
+    postJson("/auth/login", body("email", email, "password", "NewPass8"), null, 200);
+
+    String bucket = "durable:" + UUID.randomUUID();
+    auth.throttle(bucket, 2);
+    auth.throttle(bucket, 2);
+    assertThrows(ApiError.class, () -> new Auth(records.database()).throttle(bucket, 2));
+    records.database().update("update auth_rate_limit set window_start=now()-interval '2 minutes' where bucket_hash=?", Auth.hash(bucket));
+    new Auth(records.database()).throttle(bucket, 2);
   }
 
   JsonNode postJson(String path, Object body, Auth.Session session, int status) throws Exception {

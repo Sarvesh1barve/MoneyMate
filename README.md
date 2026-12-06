@@ -20,7 +20,7 @@ The repository was empty when inspected. There was no previous UI, storage code,
 
 The Pages workflow reads the public backend origin from the repository Actions variable `MONEYMATE_API_URL` and writes it to the published `config.json`. The app uses this configured URL automatically, including when an older URL was saved in the browser. After changing the variable, rerun the Pages workflow. Keep the laptop backend and the matching ngrok tunnel running. The manual endpoint form appears only in a local build without a configured URL.
 
-Password reset emails require an SMTP account on the laptop backend. Add `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, and `FRONTEND_URL` to the ignored `backend/.env`, using `backend/.env.example` as a template. Use an SMTP app password or provider credential, never your normal account password. Port 587 requires STARTTLS. Restart Spring Boot after changing these settings. The reset link expires in 15 minutes, works once, and revokes all sessions, remembered devices, and passkeys. If SMTP is not configured, the UI reports that email reset is unavailable. Neither SMTP credentials nor reset tokens belong in GitHub Pages variables. This setup cannot send a real reset email until valid SMTP settings are supplied.
+Password reset emails require an SMTP account on the laptop backend. Add `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, and `FRONTEND_URL` to the ignored `backend/.env`, using `backend/.env.example` as a template. Use an SMTP app password or provider credential, never your normal account password. Port 587 requires STARTTLS. Restart Spring Boot after changing these settings. The reset link expires in 15 minutes, works once, and revokes all sessions, remembered devices, and passkeys. If SMTP is not configured, the UI reports that email reset is unavailable. Neither SMTP credentials nor reset tokens belong in GitHub Pages variables. Passwords must be 8–64 characters and no more than 72 UTF-8 bytes for BCrypt; unique passphrases of 12 or more characters are recommended.
 
 Prerequisites: Node **22.14 or a newer supported Node 22 release**, npm, Java **21**, and PostgreSQL **17** for your durable database. Maven is downloaded by the committed wrapper; Docker is not required. Tests launch a disposable native PostgreSQL instance automatically and do not use your real database.
 
@@ -86,7 +86,7 @@ cd D:\MoneyMate\backend
 java -jar target\moneymate-1.0.0.jar
 ```
 
-The backend binds to `127.0.0.1` by default. Its only required secret is the PostgreSQL password; bearer sessions are random and stored hashed, so there is no signing key to invent or hard-code. Passwords, tokens, database files, backups, and local environment files must remain outside Git.
+The backend binds to `127.0.0.1` by default. The PostgreSQL password is required; SMTP credentials are required only for email recovery. Bearer sessions are random and stored hashed, so there is no signing key to invent or hard-code. Passwords, tokens, database files, backups, and local environment files must remain outside Git.
 
 ## 4. HTTPS ngrok tunnel
 
@@ -118,7 +118,7 @@ CORS_ORIGINS=http://localhost:4200,https://sarvesh1barve.github.io
 
 An origin contains **no repository path**. Restart Spring after changing this variable. Do not set wildcard origins. Requests use an Authorization header and `credentials: omit`, so blocked third-party cookies do not prevent authentication.
 
-Users can set/replace the API origin in the app. Changing servers requires resolving pending operations and clears the current local workspace. For a default origin in a local build:
+The published GitHub Pages app uses the `MONEYMATE_API_URL` Actions variable automatically; change that variable and rerun the Pages workflow when the tunnel URL changes. A local build without a configured URL offers a manual endpoint form. Changing servers requires resolving pending operations and clears the current local workspace. For a default origin in a local build:
 
 ```powershell
 cd D:\MoneyMate\frontend
@@ -135,6 +135,10 @@ The workflow uploads **only** `frontend/dist/frontend/browser`; no backend, data
 `https://sarvesh1barve.github.io/MoneyMate/#/trips`
 
 In the repository’s **Settings → Pages**, choose **GitHub Actions** as the build source. Optionally set repository **Actions variable** `MONEYMATE_API_URL` to the HTTPS ngrok origin. This is not a secret. With no variable, the app asks each user to configure the origin.
+
+For a different sharing address, a domain or subdomain you control can point to GitHub Pages. Set that address as the Pages custom domain, enable HTTPS, set `MONEYMATE_BASE_HREF` to `/` if the site is served from the domain root, and redeploy. Update the laptop's `FRONTEND_URL` for password reset links and add the new **origin** to `CORS_ORIGINS`, then restart Spring. Existing passkeys are bound to the old site origin and must be registered again on the new address. A simple redirect or URL shortener can be used for sharing without changing the app's origin, but the browser will show the destination after opening it. A custom frontend address does not conceal the API URL: browsers must know where to send requests. Keep that endpoint public, and keep private data protected by authentication and server authorization.
+
+Authentication attempts are limited in PostgreSQL across backend restarts; login errors avoid confirming whether an email exists. The API does not store readable passwords or bearer tokens, and sends private responses with `Cache-Control: no-store`. Backups still contain private financial data and password hashes, so protect them and the laptop with disk encryption and restricted access. No internet-facing app can guarantee that its URL or JavaScript is secret.
 
 After reviewing and committing the implementation, push the feature branch:
 
@@ -158,7 +162,7 @@ Open `http://localhost:4200/MoneyMate/`. Installation is offered by supporting b
 ## 7. Two-user walkthrough
 
 1. With Spring, PostgreSQL, and (for remote users) ngrok running, open the frontend in two separate browser profiles.
-2. Configure the same API origin. Register Alice and Bob using different emails and passwords of at least 12 characters. No email is sent.
+2. Configure the same API origin. Register Alice and Bob using different emails and passwords of at least 8 characters. Use unique passphrases of 12 or more characters when possible. No registration email is sent.
 3. Alice adds a personal expense. Sync Bob: Alice’s personal entry must not appear.
 4. Alice creates a group and adds Bob as a named participant. This alone grants no access.
 5. Alice chooses **Invite someone**, shares the single-use link, and Bob opens it. After signing in or registering, Bob is added to that trip automatically. The owner can also create a link for a previously named participant when they want that person's earlier share linked to an account.

@@ -55,6 +55,9 @@ class Security {
                   HttpServletRequest request, HttpServletResponse response, FilterChain chain)
                   throws IOException, ServletException {
                 response.setHeader("Cache-Control", "no-store");
+                response.setHeader("Referrer-Policy", "no-referrer");
+                response.setHeader("X-Content-Type-Options", "nosniff");
+                response.setHeader("X-Frame-Options", "DENY");
                 HttpServletRequest bounded = request;
                 if (request.getMethod().equals("POST")) {
                   byte[] body = request.getInputStream().readNBytes(65537);

@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.*;
 @Service
 public class PasswordReset {
   public record Request(@NotBlank @Email @Size(max = 254) String email) {}
-  public record Confirm(@NotBlank String token, @NotBlank @Size(min = 12, max = 64) String password) {}
+  public record Confirm(@NotBlank String token, @NotBlank @Size(min = 8, max = 64) String password) {}
   private final JdbcTemplate db;
   private final Auth auth;
   private final ObjectProvider<JavaMailSender> sender;

@@ -95,11 +95,24 @@
               type="password"
               [(ngModel)]="password"
               autocomplete="new-password"
-              minlength="12"
+              minlength="8"
               maxlength="64"
               required
           /></label>
-          <button class="primary full" [disabled]="saving() || !resetToken">Change password</button>
+          <small class="muted">Use 8–64 characters. A unique passphrase of 12 or more characters is safer. Avoid names, birthdays, and passwords used elsewhere. The server accepts up to 72 UTF-8 bytes.</small>
+          <label>Confirm new password<input
+              name="resetConfirmPassword"
+              type="password"
+              [(ngModel)]="resetConfirmPassword"
+              autocomplete="new-password"
+              minlength="8"
+              maxlength="64"
+              required
+          /></label>
+          @if (resetConfirmPassword && password !== resetConfirmPassword) {
+            <small class="muted" role="alert">The passwords do not match.</small>
+          }
+          <button class="primary full" [disabled]="saving() || !resetToken || password !== resetConfirmPassword">Change password</button>
         </form>
         <a routerLink="/home">Back to sign in</a>
       </section>
@@ -177,13 +190,13 @@
                   [(ngModel)]="password"
                   type="password"
                   [autocomplete]="register ? 'new-password' : 'current-password'"
-                  minlength="12"
+                  minlength="8"
                   maxlength="64"
                   required
               /></label>
               @if (register) {
                 <small class="muted"
-                  >Use at least 12 characters. Passwords are securely hashed on the server.</small
+                  >Use at least 8 characters. A unique passphrase of 12 or more is safer. Passwords are hashed on the server.</small
                 >
               }
               <label class="remember-option"
