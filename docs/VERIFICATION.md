@@ -1,8 +1,14 @@
 # Local verification report
 
+## Named trip participants and endpoint display: 2026-12-06
+
+Every authorized trip member can add, rename, remove, and restore an unlinked named person. The person needs no account; they are included in new equal splits by default. Removing them excludes them from future expenses while old shares and balances remain. Linked members still require owner control for access changes. The frontend no longer displays or accepts an API endpoint; the Pages build supplies it through `config.json`. The endpoint remains visible to browsers in network traffic and is not a credential.
+
+Backend tests passed with a nonmember denied, a member adding an unlinked person, a three-person equal split, preserved balance after removal, inactive-person rejection for new expenses and invitations, old-expense editing, and restoration. Frontend unit tests passed 20/20. Both existing browser flows passed against an isolated Spring/PostgreSQL test stack, including a 390 × 844 mobile flow where a member added and removed a named person and a later expense omitted them. The production frontend build passed.
+
 ## Pages endpoint and email reset: 2026-12-06
 
-The frontend now prefers the API origin published from the GitHub Actions `MONEYMATE_API_URL` variable, clearing an older browser override when that variable is set. The manual endpoint field appears only in unconfigured local builds. The password reset flow sends a 15-minute, single-use link through the laptop's SMTP account, stores only its SHA-256 token hash, and revokes active sessions, remembered devices, passkeys, and sign-in challenges after use. Unknown addresses receive the same public response as known ones. Backend integration tests use a mocked mail sender and cover expiry, invalid/replayed links, and session revocation. A local production-build browser check opened both the forgot-password and reset forms. Real SMTP delivery remains unverified until provider credentials are entered in ignored `backend/.env`.
+The frontend prefers the API origin published from the GitHub Actions `MONEYMATE_API_URL` variable, clearing an older browser override when that variable is set. The password reset flow sends a 15-minute, single-use link through the laptop's SMTP account, stores only its SHA-256 token hash, and revokes active sessions, remembered devices, passkeys, and sign-in challenges after use. Unknown addresses receive the same public response as known ones. Backend integration tests use a mocked mail sender and cover expiry, invalid/replayed links, and session revocation. A local production-build browser check opened both the forgot-password and reset forms. A live reset request was later accepted by the configured SMTP service, but inbox delivery has not been independently confirmed.
 
 ## Trip expense ordering and filters: 2026-10-03
 

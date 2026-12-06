@@ -192,6 +192,8 @@ export function settlements(net: { id: string; net: number }[]): Transfer[] {
   return result;
 }
 export function validate(kind: string, b: Body) {
+  if (kind === 'participant' && b['active'] !== undefined && typeof b['active'] !== 'boolean')
+    throw Error('Participant status is invalid.');
   if (
     ['account', 'category', 'budget', 'trip', 'participant'].includes(kind) &&
     (!String(b['name'] || '').trim() || String(b['name']).length > 80)

@@ -22,25 +22,17 @@ public class Trips {
     records.lockTrip(trip);
     records.owner(trip, user);
     if (participant != null) {
-    var p = records.reference(participant, "participant", user, trip);
-    ApiError.require(!p.deleted(), "Participant is inactive.");
-    ApiError.require(
-        records
-                .database()
-                .queryForObject(
-                    "select count(*) from membership where trip_id=? and participant_id=?",
-                    Integer.class,
-                    trip,
-                    participant)
-            == 0,
-        "Participant is already linked.");
-    records
-        .database()
-        .update(
-            "update invitation set used_at=now() where trip_id=? and participant_id=? and used_at"
-                + " is null",
-            trip,
-            participant);
+      var p = records.reference(participant, "participant", user, trip);
+      ApiError.require(!p.deleted() && p.body().path("active").asBoolean(true),
+          "Participant is inactive.");
+      ApiError.require(
+          records.database().queryForObject(
+              "select count(*) from membership where trip_id=? and participant_id=?",
+              Integer.class, trip, participant) == 0,
+          "Participant is already linked.");
+      records.database().update(
+          "update invitation set used_at=now() where trip_id=? and participant_id=? and used_at is null",
+          trip, participant);
     }
     String token = auth.secret();
     Instant expiry = Instant.now().plusSeconds(86400);
@@ -81,9 +73,11 @@ public class Trips {
     }
     // Existing members can open a fresh link without spending somebody else's invitation.
     if (records.member(trip, user) != null) return Map.of("tripId", trip);
-    if (participant != null) ApiError.require(
-        !records.reference(participant, "participant", user, trip).deleted(),
-        "Participant is inactive.");
+    if (participant != null) {
+      var person = records.reference(participant, "participant", user, trip);
+      ApiError.require(!person.deleted() && person.body().path("active").asBoolean(true),
+          "Participant is inactive.");
+    }
     int used =
         records
             .database()

@@ -1,5 +1,4 @@
 import { test, expect } from '@playwright/test';
-const api = `http://localhost:${process.env['MM_TEST_PORT'] || '8080'}`;
 
 test('mobile can create two trips, invite by link, explain a split, and restore sign-in with a passkey', async ({
   browser,
@@ -22,8 +21,6 @@ test('mobile can create two trips, invite by link, explain a split, and restore 
   });
   const suffix = Date.now();
   await owner.goto('./');
-  await owner.getByLabel('API endpoint', { exact: true }).fill(api);
-  await owner.getByRole('button', { name: 'Save endpoint' }).click();
   await owner.getByRole('button', { name: 'New here? Create an account' }).click();
   await owner.getByLabel('Your name').fill('Alice');
   await owner.getByLabel('Email').fill(`alice-flow-${suffix}@test.invalid`);
@@ -54,8 +51,6 @@ test('mobile can create two trips, invite by link, explain a split, and restore 
   const link = await owner.getByLabel('Single-use invitation · expires in 24 hours').inputValue();
   await guest.goto(link);
   await expect(guest.getByRole('heading', { name: 'You have a trip invitation' })).toBeVisible();
-  await guest.getByLabel('API endpoint', { exact: true }).fill(api);
-  await guest.getByRole('button', { name: 'Save endpoint' }).click();
   await guest.getByRole('button', { name: 'New here? Create an account' }).click();
   await guest.getByLabel('Your name').fill('Bob');
   await guest.getByLabel('Email').fill(`bob-flow-${suffix}@test.invalid`);
@@ -112,6 +107,35 @@ test('mobile can create two trips, invite by link, explain a split, and restore 
   await owner.reload();
   await expect(owner.getByRole('heading', { name: 'Goa trip', exact: true })).toBeVisible();
   await expect(owner.locator('.status')).toHaveText('Synced', { timeout: 30000 });
+  await guest.getByRole('tab', { name: 'Participants' }).click();
+  await guest.getByRole('button', { name: '＋ Add person by name' }).click();
+  const person = guest.getByRole('dialog');
+  await person.getByLabel('Name', { exact: true }).fill('Grandmother');
+  await person.getByRole('button', { name: 'Save participant' }).click();
+  await guest.getByRole('button', { name: 'Sync now', exact: true }).click();
+  await expect(guest.locator('.status')).toHaveText('Synced', { timeout: 30000 });
+  await owner.getByRole('button', { name: 'Sync now', exact: true }).click();
+  await owner.getByRole('tab', { name: 'Participants' }).click();
+  await expect(owner.locator('.transaction-row').filter({ hasText: 'Grandmother' }))
+    .toContainText('no app access');
+  await owner.locator('.trip-header').getByRole('button', { name: '＋ Add expense' }).click();
+  await expense.getByLabel('Description').fill('Family meal');
+  await expense.getByLabel('Amount', { exact: true }).fill('90.00');
+  await expect(expense.getByRole('checkbox', { name: 'Grandmother' })).toBeChecked();
+  await expense.getByRole('button', { name: 'Save expense' }).click();
+  await owner.getByRole('button', { name: 'Sync now', exact: true }).click();
+  await expect(owner.locator('.status')).toHaveText('Synced', { timeout: 30000 });
+  await guest.getByRole('button', { name: 'Sync now', exact: true }).click();
+  guest.once('dialog', (dialog) => dialog.accept());
+  await guest.locator('.transaction-row').filter({ hasText: 'Grandmother' })
+    .getByRole('button', { name: 'Remove', exact: true }).click();
+  await guest.getByRole('button', { name: 'Sync now', exact: true }).click();
+  await owner.getByRole('button', { name: 'Sync now', exact: true }).click();
+  await expect(owner.locator('.transaction-row').filter({ hasText: 'Grandmother' }))
+    .toContainText('history kept');
+  await owner.locator('.trip-header').getByRole('button', { name: '＋ Add expense' }).click();
+  await expect(expense.getByRole('checkbox', { name: 'Grandmother' })).toHaveCount(0);
+  await expense.getByRole('button', { name: 'Cancel' }).click();
   await owner.locator('.mobile-nav').getByRole('link', { name: 'Settings' }).click();
   owner.once('dialog', (dialog) => dialog.accept());
   await owner.getByRole('button', { name: 'Sign out & clear local data' }).click();

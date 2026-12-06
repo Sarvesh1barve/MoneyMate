@@ -24,6 +24,8 @@ All routes are under `/api`. JSON only. Authenticated routes require `Authorizat
 | POST | `/invitations/join` | Authenticated `{token}`; atomically links that account to the named participant or creates one, returning `tripId` |
 | DELETE | `/trips/{trip}/members/{user}` | Owner only; revoke non-owner membership |
 
+`participant` sync records can represent people with no MoneyMate account. Any trip member can create or rename an unlinked participant and set `body.active=false` to remove them from future expenses; `active=true` restores them. Existing expense shares and balances remain. Only the owner can edit a participant linked to an account, and only an invitation can grant account access. New expenses cannot include inactive participants; an old expense can retain its original participants when edited.
+
 ## Sync envelope
 
 ```json

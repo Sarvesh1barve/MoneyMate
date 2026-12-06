@@ -188,6 +188,8 @@ test('only confirmed settlements change net balances', () => {
     ),
   ];
   assert.deepEqual(settlements(tripBalances(rows, 'trip')), [{ from: 'b', to: 'a', amount: 5000 }]);
+  rows[1].body['active'] = false;
+  assert.deepEqual(settlements(tripBalances(rows, 'trip')), [{ from: 'b', to: 'a', amount: 5000 }]);
   const payment = entry(
     'settlement',
     's',

@@ -26,7 +26,6 @@ export class Store {
   readonly state = signal('Setting up');
   readonly busy = signal(false);
   readonly apiUrl = signal('');
-  readonly configuredApi = signal(false);
   readonly appName = signal('MoneyMate');
   readonly authenticated = signal(false);
   readonly ready = signal(false);
@@ -57,16 +56,16 @@ export class Store {
       }
     };
   }
-  async init() {
+  private async loadConfig() {
     try {
       const config = await fetch('config.json', { cache: 'no-store' }).then((r) => r.json());
       this.appName.set(config.appName || 'MoneyMate');
-      this.configuredApi.set(!!config.apiUrl);
-      this.apiUrl.set(config.apiUrl || localStorage.getItem('moneymate-api') || '');
-      if (config.apiUrl) localStorage.removeItem('moneymate-api');
-    } catch {
-      this.apiUrl.set(localStorage.getItem('moneymate-api') || '');
-    }
+      this.apiUrl.set(config.apiUrl || '');
+      localStorage.removeItem('moneymate-api');
+    } catch {}
+  }
+  async init() {
+    await this.loadConfig();
     this.user.set((await this.cache.meta<User>('lastUser')) || null);
     await this.load();
     this.state.set(this.user() ? 'Offline workspace · sign in to sync' : 'Sign in to begin');
@@ -78,29 +77,11 @@ export class Store {
     }
     this.ready.set(true);
     if (this.authenticated()) void this.sync();
-    window.addEventListener('online', () => void this.sync());
+    window.addEventListener('online', () => void this.loadConfig().then(() => this.sync()));
     setInterval(() => {
       if (document.visibilityState === 'visible' && (this.token || this.remembered()))
         void this.sync();
     }, 30000);
-  }
-  async configure(value: string) {
-    if (this.configuredApi())
-      throw Error('The server endpoint is managed by the Pages deployment.');
-    const url = new URL(value.trim());
-    if (
-      url.protocol !== 'https:' &&
-      !(url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))
-    )
-      throw Error('Use HTTPS, or HTTP on localhost for development.');
-    if (url.username || url.password || url.search || url.hash || url.pathname !== '/')
-      throw Error('Enter the API origin only, such as https://your-endpoint.ngrok.app.');
-    if (this.pending().length)
-      throw Error('Sync or resolve pending changes before changing servers.');
-    if (this.user()) await this.logout();
-    this.apiUrl.set(url.origin);
-    localStorage.setItem('moneymate-api', url.origin);
-    this.state.set('Server endpoint saved');
   }
   async request(path: string, method = 'GET', body?: any, renew = true): Promise<any> {
     if (
@@ -110,7 +91,7 @@ export class Store {
       (!this.token || this.expiresAt < Date.now() + 30000)
     )
       await this.restoreSession();
-    if (!this.apiUrl()) throw new RequestError(0, 'Set the backend HTTPS endpoint in Settings.');
+    if (!this.apiUrl()) throw new RequestError(0, 'Server configuration is unavailable. Try reopening the app when online.');
     let response: Response;
     try {
       response = await fetch(`${this.apiUrl()}/api${path}`, {
@@ -133,7 +114,7 @@ export class Store {
     }
     const data = await response
       .json()
-      .catch(() => ({ message: 'Unexpected server response. Check the API endpoint.' }));
+      .catch(() => ({ message: 'Unexpected server response. Try again later.' }));
     if (response.status === 401 && renew && this.remembered() && (await this.restoreSession()))
       return this.request(path, method, body, false);
     if (!response.ok)

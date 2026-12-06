@@ -231,20 +231,6 @@
               <button class="text-button full" (click)="forgot = true">Forgot password?</button>
             }
           }
-          @if (!s.configuredApi()) {
-            <details [open]="!s.apiUrl()">
-              <summary>Connect your backend</summary>
-              <p class="muted">
-                Enter your HTTPS ngrok origin. For local development, use http://localhost:8080.
-              </p>
-              <label
-                >API endpoint<input
-                  type="url"
-                  [(ngModel)]="endpoint"
-                  [placeholder]="s.apiUrl() || 'https://your-endpoint.ngrok.app'" /></label
-              ><button (click)="configure()">Save endpoint</button>
-            </details>
-          }
           @if (s.user()) {
             <button class="text-button full" (click)="authOpen = false">
               Continue in cached workspace
@@ -628,7 +614,7 @@
               >
               <h2>{{ trip.body['name'] }}</h2>
               <p>
-                {{ tripRows('participant').length }} participants ·
+                {{ activeTripParticipants().length }} active participants ·
                 {{ tripRows('expense').length }} expenses
               </p>
             </div>
@@ -769,7 +755,7 @@
                   >Paid by<select [(ngModel)]="tripExpensePayer">
                     <option value="">Everyone</option>
                     @for (p of tripRows('participant'); track p.id) {
-                      <option [value]="p.id">{{ p.body['name'] }}</option>
+                      <option [value]="p.id">{{ p.body['name'] }}{{ p.body['active'] === false ? ' (removed)' : '' }}</option>
                     }
                   </select></label
                 >
@@ -863,16 +849,17 @@
                 <div>
                   <h2>The people in your group</h2>
                   <p>
-                    A named participant is for calculations. Only linked members have app access.
+                    Add someone by name even if they do not use MoneyMate. Any trip member can manage
+                    an unlinked person. Only invited, linked accounts can open this trip.
                   </p>
                 </div>
-                @if (owner()) {
-                  <div class="row-actions">
+                <div class="row-actions">
+                  @if (owner()) {
                     <button [disabled]="inviteBusy || !s.authenticated()" (click)="invite()">
-                      Invite someone ↗</button
-                    ><button (click)="open('participant')">＋ Add participant</button>
-                  </div>
-                }
+                      Invite someone ↗</button>
+                  }
+                  <button (click)="open('participant')">＋ Add person by name</button>
+                </div>
               </div>
               @for (p of tripRows('participant'); track p.id) {
                 <div class="transaction-row">
@@ -882,24 +869,30 @@
                     ><small>{{
                       member(p.id)
                         ? member(p.id)!.role + ' · linked account'
-                        : 'Named participant · no app access'
+                        : p.body['active'] === false
+                          ? 'Removed from future splits · history kept'
+                          : 'Named participant · no app access'
                     }}</small>
                   </div>
-                  @if (owner()) {
+                  @if (!member(p.id) || owner()) {
                     <div class="row-actions">
-                      <button class="small" (click)="open('participant', p)">Edit</button>
                       @if (!member(p.id)) {
-                        <button
-                          class="small"
-                          [disabled]="!s.authenticated()"
-                          (click)="invite(p.id)"
-                        >
-                          Invite</button
-                        ><button class="small danger-text" (click)="remove(p)">Delete</button>
-                      } @else if (member(p.id)!.role !== 'OWNER') {
+                        @if (p.body['active'] === false) {
+                          <button class="small" (click)="setParticipantActive(p, true)">Restore</button>
+                        } @else {
+                          <button class="small" (click)="open('participant', p)">Edit name</button>
+                          @if (owner()) {
+                            <button class="small" [disabled]="!s.authenticated()" (click)="invite(p.id)">Invite</button>
+                          }
+                          <button class="small danger-text" (click)="setParticipantActive(p, false)">Remove</button>
+                        }
+                      } @else if (owner() && member(p.id)!.role !== 'OWNER') {
+                        <button class="small" (click)="open('participant', p)">Edit name</button>
                         <button class="small danger-text" (click)="revoke(member(p.id)!.userId)">
                           Remove access
                         </button>
+                      } @else if (owner()) {
+                        <button class="small" (click)="open('participant', p)">Edit name</button>
                       }
                     </div>
                   }
@@ -1030,8 +1023,6 @@
           <section class="card">
             <h2>Connection & synchronization</h2>
             <dl>
-              <dt>API endpoint</dt>
-              <dd class="wrap">{{ s.apiUrl() || 'Not configured' }}</dd>
               <dt>Status</dt>
               <dd>{{ s.state() }}</dd>
               <dt>Last successful sync</dt>
@@ -1040,18 +1031,6 @@
               <dd>{{ s.pending().length }}</dd>
             </dl>
             <button class="primary" (click)="s.sync()" [disabled]="s.busy()">↻ Sync Now</button>
-            @if (!s.configuredApi()) {
-              <details>
-                <summary>Change API endpoint</summary>
-                <label
-                  >HTTPS backend origin<input [(ngModel)]="endpoint" [placeholder]="s.apiUrl()"
-                /></label>
-                <p class="muted">
-                  Sync pending changes first. Changing servers signs you out and clears this cache.
-                </p>
-                <button (click)="configure()">Save endpoint</button>
-              </details>
-            }
           </section>
           <section class="card">
             <h2>Appearance & currency</h2>
@@ -1405,14 +1384,14 @@
     }
     @if (kind === 'participant') {
       <p class="muted">
-        This adds a named participant for calculations. App access requires a separate invitation.
+        This person does not need an account or phone. Include them when splitting expenses. Only an invitation can give an account trip access.
       </p>
     }
     @if (kind === 'expense') {
       <div class="form-grid">
         <label
           >Paid by<select name="payer" [(ngModel)]="draft['payerId']" required>
-            @for (p of tripRows('participant'); track p.id) {
+            @for (p of expenseParticipants(); track p.id) {
               <option [value]="p.id">{{ p.body['name'] }}</option>
             }
           </select></label
@@ -1428,7 +1407,7 @@
       </div>
       <fieldset>
         <legend>Included participants</legend>
-        @for (p of tripRows('participant'); track p.id) {
+        @for (p of expenseParticipants(); track p.id) {
           <div class="split-input">
             <label class="checkbox-label"
               ><input

@@ -1,4 +1,6 @@
 import { defineConfig } from '@playwright/test';
+if (!process.env['MM_TEST_PORT'] || process.env['MM_TEST_PORT'] === '8080')
+  throw Error('Set MM_TEST_PORT to the isolated browser-test backend port (for example 8081).');
 export default defineConfig({
   testDir: './e2e',
   timeout: 120000,

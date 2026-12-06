@@ -26,6 +26,14 @@ http
         res.end();
         return;
       }
+      if (url.pathname === '/MoneyMate/config.json' && process.env.MM_TEST_PORT) {
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-store',
+        });
+        res.end(JSON.stringify({ appName: 'MoneyMate', apiUrl: `http://localhost:${process.env.MM_TEST_PORT}` }));
+        return;
+      }
       let file = path.resolve(
         root,
         '.' + decodeURIComponent(url.pathname.slice('/MoneyMate'.length)),

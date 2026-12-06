@@ -401,9 +401,9 @@ class IntegrationTest {
     assertTrue(sync(a).toString().contains(t[2].toString()));
     postJson(
         "/sync",
-        op("participant", UUID.randomUUID(), t[0], 0, body("name", "Unauthorized invite target")),
+        op("participant", UUID.randomUUID(), t[0], 0, body("name", "Unlinked guest")),
         b,
-        403);
+        200);
     mvc.perform(
             delete("/api/trips/" + t[0] + "/members/" + b.user().id())
                 .header("Authorization", "Bearer " + a.token()))
@@ -412,6 +412,43 @@ class IntegrationTest {
     postJson("/sync", expense, b, 403);
     postJson("/sync", expense(t, t[2], 1), b, 403);
     assertFalse(sync(c).toString().contains(t[0].toString()));
+  }
+
+  @Test
+  void tripMembersManageUnlinkedPeopleWithoutLosingTheirBalances() throws Exception {
+    UUID[] trip = trip();
+    postJson("/invitations/join", body("token", invite(trip)), b, 200);
+    UUID elder = UUID.randomUUID();
+    postJson("/sync", op("participant", elder, trip[0], 0, body("name", "Grandmother")), c, 403);
+    var created = postJson("/sync", op("participant", elder, trip[0], 0, body("name", "Grandmother")), b, 200);
+    assertTrue(created.path("body").path("active").asBoolean());
+    var linkedEdit = body("name", "Changed owner", "active", true);
+    postJson("/sync", op("participant", trip[1], trip[0], 1, linkedEdit), b, 403);
+
+    UUID expenseId = UUID.randomUUID();
+    var dinner = body(
+        "description", "Family dinner", "date", "2026-10-01", "currency", "INR",
+        "amount", 10000, "payerId", trip[1], "method", "EQUAL", "parts",
+        List.of(body("participantId", trip[1], "value", 1),
+            body("participantId", trip[2], "value", 1),
+            body("participantId", elder, "value", 1)));
+    var saved = postJson("/sync", op("expense", expenseId, trip[0], 0, dinner), b, 200);
+    assertEquals(10000, saved.path("body").path("allocations").findValues("amount")
+        .stream().mapToLong(JsonNode::asLong).sum());
+
+    postJson("/sync", op("participant", elder, trip[0], 1,
+        body("name", "Grandmother", "active", false)), b, 200);
+    assertFalse(records.find(elder).body().path("active").asBoolean());
+    assertTrue(records.net(trip[0]).get(elder) < 0);
+    assertTrue(sync(a).toString().contains(elder.toString()));
+    postJson("/sync", op("expense", UUID.randomUUID(), trip[0], 0, dinner), a, 400);
+    postJson("/trips/" + trip[0] + "/invitations", body("participantId", elder), a, 400);
+
+    dinner.put("description", "Family dinner corrected");
+    postJson("/sync", op("expense", expenseId, trip[0], 1, dinner), b, 200);
+    postJson("/sync", op("participant", elder, trip[0], 2,
+        body("name", "Grandmother", "active", true)), b, 200);
+    assertTrue(records.find(elder).body().path("active").asBoolean());
   }
 
   @Test

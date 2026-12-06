@@ -46,7 +46,6 @@ export class Workspace {
   password = '';
   resetConfirmPassword = '';
   name = '';
-  endpoint = '';
   search = '';
   filter = 'ALL';
   sort = 'newest';
@@ -189,6 +188,22 @@ export class Workspace {
   }
   tripRows(kind: string) {
     return this.rows(kind).filter((e) => e.tripId === this.trip()?.id);
+  }
+  activeTripParticipants() {
+    return this.tripRows('participant').filter((p) => p.body['active'] !== false);
+  }
+  expenseParticipants() {
+    const previous = new Set<string>(
+      this.editing && this.kind === 'expense'
+        ? [
+            this.draft['payerId'],
+            ...(this.draft['parts'] || []).map((part: { participantId: string }) => part.participantId),
+          ]
+        : [],
+    );
+    return this.tripRows('participant').filter(
+      (p) => p.body['active'] !== false || previous.has(p.id),
+    );
   }
   tripExpenses() {
     return visibleTripExpenses(this.tripRows('expense'), {
@@ -357,10 +372,10 @@ export class Workspace {
       const ownParticipant = this.s
         .members()
         .find((m) => m.tripId === this.trip()?.id && m.userId === this.s.user()?.id)?.participantId;
-      this.draft['payerId'] ||= ownParticipant || this.tripRows('participant')[0]?.id;
+      this.draft['payerId'] ||= ownParticipant || this.activeTripParticipants()[0]?.id;
       this.selectedParts = {};
       this.splitValues = {};
-      for (const p of this.tripRows('participant')) {
+      for (const p of this.expenseParticipants()) {
         const old = this.draft['parts']?.find((x: any) => x.participantId === p.id);
         this.selectedParts[p.id] = entry ? !!old : true;
         this.splitValues[p.id] = old
@@ -391,7 +406,7 @@ export class Workspace {
         b['ownerName'] = this.s.user()!.name;
       }
       if (this.kind === 'expense')
-        b['parts'] = this.tripRows('participant')
+        b['parts'] = this.expenseParticipants()
           .filter((p) => this.selectedParts[p.id])
           .map((p) => ({
             participantId: p.id,
@@ -424,6 +439,17 @@ export class Workspace {
   remove(entry: Entry) {
     if (confirm(`Delete this ${entry.kind}? Its deletion will synchronize to the server.`))
       void this.action(() => this.s.remove(entry), 'Deleted.');
+  }
+  setParticipantActive(entry: Entry, active: boolean) {
+    const verb = active ? 'Restore' : 'Remove';
+    const detail = active
+      ? 'Restore this person to future splits?'
+      : 'Remove this person from future splits? Past expenses and balances will remain.';
+    if (confirm(detail))
+      void this.action(
+        () => this.s.save('participant', { ...entry.body, active }, entry.tripId, entry),
+        `${verb}d ${entry.body['name']}. Changes synchronize when the server is reachable.`,
+      );
   }
   async share(text: string) {
     if (navigator.share) {
@@ -533,9 +559,6 @@ export class Workspace {
   }
   async saveSettings(theme: string, currency: string) {
     await this.action(() => this.s.save('settings', { theme, currency }, null, this.settings()));
-  }
-  configure() {
-    void this.action(() => this.s.configure(this.endpoint), 'Server endpoint saved.');
   }
   shareInvitation() {
     void this.action(async () => {
