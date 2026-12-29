@@ -1,6 +1,16 @@
 import { Injectable, signal } from '@angular/core';
 import { Cache } from './cache';
-import { Body, Entry, Kind, Member, Pending, Snapshot, User } from './models';
+import {
+  Body,
+  Entry,
+  Kind,
+  Member,
+  Pending,
+  Snapshot,
+  User,
+  TicketFile,
+  SavedTicket,
+} from './models';
 import { validate } from './finance';
 import { replay } from './sync-engine';
 import { DeviceSignIn, passkeyCredential } from './device-signin';
@@ -22,6 +32,8 @@ export class Store {
   readonly pending = signal<Pending[]>([]);
   readonly members = signal<Member[]>([]);
   readonly activity = signal<Body[]>([]);
+  readonly attachments = signal<TicketFile[]>([]);
+  readonly savedTickets = signal<SavedTicket[]>([]);
   readonly lastSync = signal('');
   readonly state = signal('Setting up');
   readonly busy = signal(false);
@@ -42,6 +54,12 @@ export class Store {
   private renewal?: Promise<boolean>;
   private channel = new BroadcastChannel('moneymate-session');
   constructor() {
+    window.addEventListener('moneymate-storage-blocked', () => {
+      this.state.set('Close other MoneyMate tabs to finish updating');
+      this.authNotice.set(
+        'Close other MoneyMate tabs or installed windows, then reopen this app to finish the offline storage update.',
+      );
+    });
     this.channel.onmessage = (event) => {
       if (event.data?.logout === this.user()?.id) {
         this.authEpoch++;
@@ -53,16 +71,29 @@ export class Store {
         this.pending.set([]);
         this.members.set([]);
         this.activity.set([]);
+        this.attachments.set([]);
+        this.savedTickets.set([]);
       }
     };
   }
   private async loadConfig() {
+    let config: { appName?: string; apiUrl?: string } | undefined;
     try {
-      const config = await fetch('config.json', { cache: 'no-store' }).then((r) => r.json());
+      const response = await fetch('config.json', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) throw Error('Configuration unavailable');
+      config = await response.json();
+      await this.cache.setMeta('publicConfig', config);
+    } catch {
+      config = await this.cache.meta('publicConfig');
+    }
+    if (config) {
       this.appName.set(config.appName || 'MoneyMate');
       this.apiUrl.set(config.apiUrl || '');
       localStorage.removeItem('moneymate-api');
-    } catch {}
+    }
   }
   async init() {
     await this.loadConfig();
@@ -91,7 +122,11 @@ export class Store {
       (!this.token || this.expiresAt < Date.now() + 30000)
     )
       await this.restoreSession();
-    if (!this.apiUrl()) throw new RequestError(0, 'Server configuration is unavailable. Try reopening the app when online.');
+    if (!this.apiUrl())
+      throw new RequestError(
+        0,
+        'Server configuration is unavailable. Try reopening the app when online.',
+      );
     let response: Response;
     try {
       response = await fetch(`${this.apiUrl()}/api${path}`, {
@@ -147,6 +182,7 @@ export class Store {
     await this.deviceSignIn.forget();
   }
   private async acceptSession(session: any) {
+    const switching = this.user()?.id !== session.user.id;
     this.token = session.token;
     this.expiresAt = Date.parse(session.expiresAt);
     this.authenticated.set(true);
@@ -155,6 +191,10 @@ export class Store {
     this.pending.set([]);
     this.members.set([]);
     this.activity.set([]);
+    if (switching) {
+      this.attachments.set([]);
+      this.savedTickets.set([]);
+    }
     await this.cache.setMeta('lastUser', session.user);
     await this.load();
   }
@@ -281,6 +321,8 @@ export class Store {
       this.pending.set([]);
       this.members.set([]);
       this.activity.set([]);
+      this.attachments.set([]);
+      this.savedTickets.set([]);
       this.lastSync.set('');
       this.state.set('Signed out · local data cleared');
     });
@@ -288,19 +330,53 @@ export class Store {
   async load() {
     const user = this.user();
     if (!user) return;
-    const [entries, pending, members, activity, lastSync] = await Promise.all([
-      this.cache.records(user.id),
-      this.cache.pending(user.id),
-      this.cache.meta<Member[]>(`members:${user.id}`),
-      this.cache.meta<Body[]>(`activity:${user.id}`),
-      this.cache.meta<string>(`lastSync:${user.id}`),
-    ]);
+    const [entries, pending, members, activity, lastSync, attachments, savedTickets] =
+      await Promise.all([
+        this.cache.records(user.id),
+        this.cache.pending(user.id),
+        this.cache.meta<Member[]>(`members:${user.id}`),
+        this.cache.meta<Body[]>(`activity:${user.id}`),
+        this.cache.meta<string>(`lastSync:${user.id}`),
+        this.cache.meta<TicketFile[]>(`attachments:${user.id}`),
+        this.cache.savedTickets(user.id),
+      ]);
     if (this.user()?.id !== user.id) return;
     this.entries.set(entries);
     this.pending.set(pending);
     this.members.set(members || []);
     this.activity.set(activity || []);
     this.lastSync.set(lastSync || '');
+    this.attachments.set(attachments || []);
+    this.savedTickets.set(savedTickets);
+  }
+  async saveTicketOffline(file: TicketFile) {
+    const user = this.user();
+    if (!user) throw Error('Sign in before saving tickets.');
+    const epoch = this.authEpoch;
+    const blob: Blob = await this.request(
+      `/trips/${file.tripId}/plans/${file.planId}/files/${file.id}`,
+    );
+    if (this.user()?.id !== user.id || epoch !== this.authEpoch) return;
+    try {
+      await this.cache.saveTicket(user.id, file, blob);
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'QuotaExceededError')
+        throw Error(
+          'Device storage is full. Remove an offline copy or free space, then try again. This ticket has not been saved offline.',
+        );
+      throw e;
+    }
+    await this.load();
+    // Best effort: browsers decide whether to grant persistent storage.
+    try {
+      await navigator.storage?.persist?.();
+    } catch {}
+  }
+  async removeOfflineTicket(id: string) {
+    const user = this.user();
+    if (!user) return;
+    await this.cache.removeTicket(user.id, id);
+    await this.load();
   }
   async save(
     kind: Kind,

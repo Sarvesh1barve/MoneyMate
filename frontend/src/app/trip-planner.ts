@@ -1,33 +1,41 @@
-import { Component, ElementRef, ViewChild, effect, inject, input, signal } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  ViewChild,
+  effect,
+  inject,
+  input,
+  signal,
+  computed,
+} from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Store } from './store';
-import { Body, Entry } from './models';
+import { Body, Entry, TicketFile } from './models';
+import { TicketViewer } from './ticket-viewer';
 import { mapsUrl, planningRows, planTypes } from './trip-planning';
 import { today } from './finance';
 
-interface TicketFile {
-  id: string;
-  name: string;
-  size: number;
-}
-
 @Component({
   selector: 'mm-trip-planner',
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, TicketViewer],
   templateUrl: './trip-planner.html',
   styleUrl: './trip-planner.css',
 })
 export class TripPlanner {
   readonly tripId = input.required<string>();
   readonly s = inject(Store);
+  readonly userId = computed(() => this.s.user()?.id);
   readonly types = planTypes;
   readonly maps = mapsUrl;
   readonly notice = signal('');
   readonly error = signal('');
   readonly busy = signal(false);
   readonly fileBusy = signal(false);
-  readonly files = signal<TicketFile[]>([]);
+  readonly files = computed(() =>
+    this.s.attachments().filter((f) => f.planId === this.filePlan()?.id),
+  );
+  readonly viewing = signal<{ file: TicketFile; blob: Blob } | null>(null);
   readonly fileError = signal('');
   readonly filePlan = signal<Entry | null>(null);
   readonly fileLoaded = signal(false);
@@ -44,19 +52,24 @@ export class TripPlanner {
   constructor() {
     effect(() => {
       this.tripId();
-      this.s.user()?.id;
+      this.userId();
       this.filePlan.set(null);
-      this.files.set([]);
+      this.viewing.set(null);
       this.fileError.set('');
       this.selectedFile = undefined;
       this.uploadId = '';
       this.editor?.nativeElement.close();
     });
     effect(() => {
+      const opened = this.viewing();
+      if (opened && !this.s.savedTickets().some((t) => t.id === opened.file.id))
+        this.viewing.set(null);
+    });
+    effect(() => {
       const current = this.filePlan();
       if (current && this.s.entries().some((e) => e.id === current.id && e.deleted)) {
         this.filePlan.set(null);
-        this.files.set([]);
+        this.viewing.set(null);
         this.selectedFile = undefined;
       }
     });
@@ -111,7 +124,7 @@ export class TripPlanner {
   async showFiles(plan: Entry) {
     if (this.fileBusy()) return;
     this.filePlan.set(plan);
-    this.files.set([]);
+    this.viewing.set(null);
     this.selectedFile = undefined;
     this.uploadId = '';
     this.fileError.set('');
@@ -129,22 +142,50 @@ export class TripPlanner {
     this.fileError.set('');
     try {
       await this.s.sync();
-      if (this.pending(plan.id))
-        throw Error(
-          'Sync this plan successfully before managing ticket files. Review any pending conflicts in Settings.',
+      if (this.filePlan()?.id !== plan.id || this.s.user()?.id !== user) return;
+      this.fileLoaded.set(!!this.s.lastSync());
+      if (this.s.state() !== 'Synced')
+        this.fileError.set(
+          'Showing the last synced file list. Saved offline tickets can still be opened. Connect and sign in to refresh or upload files.',
         );
-      const files = await this.s.request(this.path(plan));
-      if (this.filePlan()?.id === plan.id && this.s.user()?.id === user) {
-        this.files.set(files);
-        this.fileLoaded.set(true);
-      }
-    } catch (e) {
-      if (this.filePlan()?.id === plan.id) {
-        this.fileError.set((e as Error).message);
-        this.fileLoaded.set(false);
-      }
     } finally {
       this.fileBusy.set(false);
+    }
+  }
+  saved(file: TicketFile) {
+    return this.s.savedTickets().some((t) => t.id === file.id);
+  }
+  async saveOffline(file: TicketFile) {
+    this.fileBusy.set(true);
+    this.fileError.set('');
+    try {
+      await this.s.saveTicketOffline(file);
+    } catch (e) {
+      this.fileError.set((e as Error).message);
+    } finally {
+      this.fileBusy.set(false);
+    }
+  }
+  async openOffline(file: TicketFile) {
+    const user = this.s.user()?.id;
+    if (!user) return;
+    try {
+      const blob = await this.s.cache.ticket(user, file.id);
+      if (this.s.user()?.id !== user || this.filePlan()?.id !== file.planId) return;
+      if (!blob) {
+        await this.s.removeOfflineTicket(file.id);
+        throw Error('This offline copy is no longer on this device. Connect and save it again.');
+      }
+      this.viewing.set({ file, blob });
+    } catch (e) {
+      this.fileError.set((e as Error).message);
+    }
+  }
+  async removeOffline(file: TicketFile) {
+    try {
+      await this.s.removeOfflineTicket(file.id);
+    } catch (e) {
+      this.fileError.set((e as Error).message);
     }
   }
   chooseFile(event: Event) {
@@ -194,7 +235,9 @@ export class TripPlanner {
     this.fileBusy.set(true);
     this.fileError.set('');
     try {
-      const blob: Blob = await this.s.request(`${this.path(plan)}/${file.id}`);
+      const blob: Blob =
+        (user && (await this.s.cache.ticket(user, file.id))) ||
+        (await this.s.request(`${this.path(plan)}/${file.id}`));
       if (this.filePlan()?.id !== plan.id || this.s.user()?.id !== user) return;
       const url = URL.createObjectURL(blob),
         link = document.createElement('a');

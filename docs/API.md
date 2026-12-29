@@ -75,3 +75,5 @@ File routes (bearer authorization required on every request):
 - `DELETE /api/trips/{trip}/plans/{plan}/files/{uuid}`: idempotent removal by a current member, retaining a tombstone.
 
 Deleting the parent plan/trip clears its file contents. Revoked members cannot list, upload, download or delete files. File operations require connectivity and do not enter the JSON sync outbox.
+
+`GET /api/sync` additionally returns `attachments`, an authorized metadata manifest of active files (`id`, `tripId`, `planId`, `name`, `size`, `mediaType`). File bytes remain available only from the protected download endpoint. Clients use this manifest to purge offline copies after server deletion or access revocation.

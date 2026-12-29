@@ -100,7 +100,7 @@ test('shared itinerary, tickets, offline notes and mobile layout', async ({ brow
   );
   expect(await a.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await a.getByRole('button', { name: 'Ticket files', exact: true }).click();
-  await expect(a.getByText('No ticket files yet.', { exact: true })).toBeVisible();
+  await expect(a.getByText('No ticket files in the latest synced list.', { exact: true })).toBeVisible();
   await a
     .getByLabel('Choose ticket file')
     .setInputFiles({

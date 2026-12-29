@@ -55,6 +55,21 @@ export interface Snapshot {
   members: Member[];
   activity: Body[];
   serverTime: string;
+  attachments?: TicketFile[];
+}
+export interface TicketFile {
+  id: string;
+  tripId: string;
+  planId: string;
+  name: string;
+  size: number;
+  mediaType: 'application/pdf' | 'image/png' | 'image/jpeg';
+}
+export interface SavedTicket {
+  userId: string;
+  id: string;
+  file: TicketFile;
+  savedAt: string;
 }
 export interface Part {
   participantId: string;

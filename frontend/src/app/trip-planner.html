@@ -131,8 +131,14 @@
     </div>
     <p class="muted">
       PDF, PNG or JPEG · 5 MiB each · 10 files per plan · 50 MiB per trip. Files are shared only
-      with trip members and stored on the laptop. Uploading, downloading and removing files requires
-      a connection. Download tickets before travelling; files are not cached offline by this app.
+      with trip members and stored on the laptop. Choose Save offline while connected, then Open
+      offline to read a ticket here without internet or the laptop. Uploading and deleting shared
+      files still requires a connection.
+    </p>
+    <p class="muted">
+      Offline copies stay on this browser/device (up to 100 MiB per account). They are not encrypted
+      by MoneyMate. Signing out clears them; clearing browser data or low device storage can also
+      remove them. Revoked access or deleted files are cleared on the next successful sync.
     </p>
     @if (fileError()) {
       <p class="error" role="alert">{{ fileError() }}</p>
@@ -144,16 +150,27 @@
       <div class="transaction-row">
         <div class="row-main">
           <strong>{{ file.name }}</strong
-          ><small>{{ (file.size / 1024).toFixed(1) }} KiB</small>
+          ><small
+            >{{ (file.size / 1024).toFixed(1) }} KiB ·
+            {{ saved(file) ? 'Saved offline' : 'Online only' }}</small
+          >
         </div>
         <div class="row-actions">
+          @if (saved(file)) {
+            <button (click)="openOffline(file)">Open offline</button>
+            <button (click)="removeOffline(file)">Remove offline copy</button>
+          } @else {
+            <button (click)="saveOffline(file)" [disabled]="fileBusy()">
+              {{ fileBusy() ? 'Working…' : 'Save offline' }}
+            </button>
+          }
           <button (click)="download(file)" [disabled]="fileBusy()">Download</button
           ><button (click)="removeFile(file)" [disabled]="fileBusy()">Remove file</button>
         </div>
       </div>
     } @empty {
       @if (fileLoaded()) {
-        <p>No ticket files yet.</p>
+        <p>No ticket files in the latest synced list.</p>
       }
     }
     <label
@@ -172,6 +189,9 @@
       Upload ticket
     </button>
   </section>
+}
+@if (viewing(); as ticket) {
+  <mm-ticket-viewer [ticket]="ticket" (closed)="viewing.set(null)" />
 }
 <dialog #planEditor aria-labelledby="plan-editor-heading">
   <form (ngSubmit)="save()">
