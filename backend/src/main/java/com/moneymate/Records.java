@@ -161,7 +161,14 @@ public class Records {
                 + " where t.deleted=false and a.trip_id in(select trip_id from membership where"
                 + " user_id=?) order by a.id desc limit 300",
             user);
+    var attachments = db.queryForList(
+        "select f.id,f.trip_id as \"tripId\",f.plan_id as \"planId\",f.name,f.size,f.media_type as \"mediaType\" "
+            + "from trip_attachment f join record p on p.id=f.plan_id join record t on t.id=f.trip_id "
+            + "where f.deleted=false and p.deleted=false and t.deleted=false "
+            + "and exists(select 1 from membership m where m.trip_id=f.trip_id and m.user_id=?) "
+            + "order by f.created_at,f.id", user);
     return Map.of(
+        "attachments", attachments,
         "records",
         entries,
         "members",

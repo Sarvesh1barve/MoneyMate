@@ -109,15 +109,19 @@ class IntegrationTest {
         .andExpect(header().string("Cache-Control", "no-store"))
         .andExpect(header().string("Content-Type", "application/octet-stream"));
     assertFalse(sync(a).toString().contains("Test ticket"));
+    assertEquals(file.toString(), sync(b).path("attachments").findValuesAsText("id").stream().filter(id -> id.equals(file.toString())).findFirst().orElseThrow());
+    assertFalse(sync(c).path("attachments").toString().contains(file.toString()));
     mvc.perform(post(path + "/" + file).param("name", "changed.pdf").header("Authorization", "Bearer " + a.token()).contentType("application/octet-stream").content(pdf)).andExpect(status().isConflict());
     mvc.perform(get(path + "/" + file).header("Authorization", "Bearer " + c.token())).andExpect(status().isForbidden());
     mvc.perform(delete("/api/trips/" + t[0] + "/members/" + b.user().id()).header("Authorization", "Bearer " + a.token())).andExpect(status().isOk());
     mvc.perform(get(path).header("Authorization", "Bearer " + b.token())).andExpect(status().isForbidden());
+    assertFalse(sync(b).path("attachments").toString().contains(file.toString()));
     mvc.perform(get(path + "/" + file).header("Authorization", "Bearer " + b.token())).andExpect(status().isForbidden());
     postJson("/sync", create, b, 403);
     postJson("/sync", new Records.Operation(UUID.randomUUID(), plan,"plan",t[0],2,true,detail),a,200);
     mvc.perform(get(path + "/" + file).header("Authorization", "Bearer " + a.token())).andExpect(status().isNotFound());
     assertEquals(0, records.database().queryForObject("select count(*) from trip_attachment where id=? and content is not null", Integer.class,file));
+    assertFalse(sync(a).path("attachments").toString().contains(file.toString()));
     postJson("/sync", op("plan",plan,t[0],3,detail),a,409);
   }
 
