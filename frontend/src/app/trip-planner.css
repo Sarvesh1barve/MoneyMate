@@ -1,0 +1,40 @@
+:host {
+  display: block;
+}
+.planning-intro {
+  margin-bottom: 1rem;
+}
+.plan-list {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+}
+.plan-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plan-card h3 {
+  font-size: 1.25rem;
+  margin: 0.5rem 0;
+}
+.plan-time {
+  font-weight: 650;
+}
+.plan-notes {
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
+.plan-links {
+  margin: 1rem 0;
+  gap: 1rem;
+}
+.plan-cancelled {
+  border-style: dashed;
+}
+.ticket-panel {
+  margin-top: 1rem;
+  overflow-wrap: anywhere;
+}
+.ticket-panel input[type='file'] {
+  max-width: 100%;
+}

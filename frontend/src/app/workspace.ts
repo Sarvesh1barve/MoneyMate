@@ -7,10 +7,11 @@ import { Body, Entry, Kind, Pending, Transfer } from './models';
 import * as finance from './finance';
 import { invitationLink, invitationToken } from './invitations';
 import { TripExpenseSort, visibleTripExpenses } from './trip-expenses';
+import { TripPlanner } from './trip-planner';
 
 @Component({
   selector: 'mm-workspace',
-  imports: [CommonModule, FormsModule, RouterLink, RouterLinkActive],
+  imports: [CommonModule, FormsModule, RouterLink, RouterLinkActive, TripPlanner],
   templateUrl: './workspace.html',
 })
 export class Workspace {

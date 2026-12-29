@@ -97,14 +97,14 @@ export class Store {
       response = await fetch(`${this.apiUrl()}/api${path}`, {
         method,
         headers: {
-          'Content-Type': 'application/json',
+          'Content-Type': body instanceof Blob ? 'application/octet-stream' : 'application/json',
           'ngrok-skip-browser-warning': 'true',
           ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body),
         credentials: 'omit',
         cache: 'no-store',
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(path.includes('/files') ? 60000 : 10000),
       });
     } catch {
       throw new RequestError(
@@ -112,6 +112,8 @@ export class Store {
         'Server unavailable. Check the laptop and ngrok tunnel. Your changes are saved on this device.',
       );
     }
+    if (response.ok && response.headers.get('Content-Type')?.startsWith('application/octet-stream'))
+      return response.blob();
     const data = await response
       .json()
       .catch(() => ({ message: 'Unexpected server response. Try again later.' }));

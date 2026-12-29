@@ -80,3 +80,13 @@ Sessions require re-login after refresh or their 30-minute expiry unless the use
 - `.github/workflows/`: CI and frontend-only Pages publishing.
 - `scripts/start-backend.ps1`, `scripts/start-local-stack.ps1`, `scripts/stop-local-stack.ps1`, `backend/.env.example`, Maven wrapper: local operation.
 - `README.md`, `docs/ARCHITECTURE.md`, `docs/API.md`: exact commands, deployment, backup/recovery, ownership and API documentation.
+
+
+## Trip planning verification (2026-12-29)
+
+- Frontend: `npm.cmd test` passed all 23 tests; `npm.cmd run build:pages` passed under `/MoneyMate/`.
+- Backend: `mvnw.cmd -q verify` passed 20 integration tests and 5 money tests and packaged the production jar. V7 migrated a fresh disposable PostgreSQL database successfully. New checks cover trip scope, shared plan visibility, stale versions, idempotent retries, revoked access, HTTPS link/date/time validation, file authorization, file bytes returned intact, filename/type/body-size validation, deleted-upload replay and attachment cleanup on plan deletion.
+- New browser test `trip-planning.spec.ts` passed using two separate browser contexts and the isolated PostgreSQL/Spring test server on port 8081. It covered a local-date overnight itinerary, travel/PNR/contact details, shared visibility, PDF upload/download, Google Maps URL generation, a blocked-API offline note edit and single-record synchronization after reconnect, and a 390 × 844 mobile layout without horizontal overflow. It uses synthetic test accounts and tickets, never the production users' private data.
+- Maps links were checked for correct destinations, not live navigation in the Google Maps iPhone app. Physical iPhone file download/upload behavior, HEIC conversion, antivirus scanning and offline file uploads were not tested or implemented. Ticket downloads require a reachable backend; users should download files before travel.
+- Existing browser regressions also passed: `trip-invite-signin.spec.ts` and `two-users.spec.ts` (2 tests), covering multiple trips, invitations, named participants, passkeys, private data, shared expenses, revocation, real test-server interruption and the offline PWA shell.
+- The laptop PostgreSQL 17 database was backed up locally before deployment. The production backend restarted successfully and applied V7 from V6. Both loopback and ngrok HTTPS `/api/health` returned `{"status":"up"}`. No production user accounts or trip data were used for write tests.

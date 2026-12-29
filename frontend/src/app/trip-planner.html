@@ -1,0 +1,316 @@
+<section class="card planning-intro">
+  <div class="section-heading">
+    <div>
+      <h2>Your shared trip plan</h2>
+      <p>Itinerary, notes, tickets and the people to call — together in one place.</p>
+    </div>
+    <button class="primary" (click)="open()">＋ Add plan or note</button>
+  </div>
+  <p class="muted">
+    Every trip member can view and edit this plan. Dates and times stay as entered in local time at
+    the place of the activity. Planning does not add an expense.
+  </p>
+  <div class="filters">
+    <label
+      >Find a plan<input [(ngModel)]="search" placeholder="Search notes, train, hotel or contact"
+    /></label>
+    <label
+      >Plan type<select [(ngModel)]="type">
+        <option value="">All plans and notes</option>
+        @for (t of types; track t.value) {
+          <option [value]="t.value">{{ t.label }}</option>
+        }
+      </select></label
+    >
+  </div>
+  <small class="muted"
+    >Scheduled items appear earliest first; undated notes and contacts follow.</small
+  >
+</section>
+@if (notice()) {
+  <p class="notice" role="status">{{ notice() }}</p>
+}
+<div class="plan-list">
+  @for (p of rows(); track p.id) {
+    <article class="card plan-card" [class.plan-cancelled]="p.body['status'] === 'Cancelled'">
+      <div class="section-heading">
+        <span class="eyebrow">{{ label(p.body['planType']) }}</span>
+        <span class="pill">{{ p.body['status'] }}</span>
+      </div>
+      <h3>{{ p.body['title'] }}</h3>
+      @if (p.body['date']) {
+        <p class="plan-time">
+          <time>{{ p.body['date'] }} {{ p.body['time'] || '· Time not set' }}</time>
+          @if (p.body['endDate']) {
+            → <time>{{ p.body['endDate'] }} {{ p.body['endTime'] }}</time>
+          }
+        </p>
+      }
+      @if (p.body['service']) {
+        <p><strong>Train / service:</strong> {{ p.body['service'] }}</p>
+      }
+      @if (p.body['bookingReference'] || p.body['seat']) {
+        <p>
+          <strong>Booking:</strong> {{ p.body['bookingReference'] || 'No reference' }}
+          @if (p.body['seat']) {
+            · Seat / coach: {{ p.body['seat'] }}
+          }
+        </p>
+      }
+      @if (p.body['location']) {
+        <p>
+          <strong>{{ p.body['destination'] ? 'From' : 'Place' }}:</strong> {{ p.body['location'] }}
+        </p>
+      }
+      @if (p.body['destination']) {
+        <p><strong>To:</strong> {{ p.body['destination'] }}</p>
+      }
+      @if (p.body['contactName'] || p.body['phone']) {
+        <p>
+          <strong>Contact:</strong> {{ p.body['contactName'] }}
+          @if (p.body['phone']) {
+            <a [href]="phone(p.body['phone'])">{{ p.body['phone'] }}</a>
+          }
+        </p>
+      }
+      @if (p.body['notes']) {
+        <p class="plan-notes">{{ p.body['notes'] }}</p>
+      }
+      <div class="row-actions plan-links">
+        @if (p.body['location'] || p.body['destination']) {
+          <a
+            [href]="maps(p.body['destination'] || p.body['location'])"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Open Google Maps ↗</a
+          >
+          <a
+            [href]="
+              maps(
+                p.body['destination'] || p.body['location'],
+                true,
+                p.body['destination'] ? p.body['location'] : ''
+              )
+            "
+            target="_blank"
+            rel="noopener noreferrer"
+            >Directions ↗</a
+          >
+        }
+        @if (p.body['bookingUrl']) {
+          <a [href]="p.body['bookingUrl']" target="_blank" rel="noopener noreferrer"
+            >Open booking link ↗</a
+          >
+        }
+      </div>
+      <div class="row-actions">
+        <button (click)="open(p)">Edit plan</button>
+        <button (click)="showFiles(p)" [disabled]="fileBusy()">Ticket files</button>
+        <button class="danger-text" (click)="remove(p)">Delete plan</button>
+        @if (pending(p.id)) {
+          <span class="pill">Pending sync</span>
+        }
+      </div>
+    </article>
+  } @empty {
+    <div class="card empty">
+      <h3>Make room for the good parts.</h3>
+      <p>
+        Add the train journey, hotel, daily itinerary, cab driver's number or a packing note. Change
+        the filters if you already have plans.
+      </p>
+      <button (click)="open()">Add your first plan</button>
+    </div>
+  }
+</div>
+@if (filePlan(); as p) {
+  <section #filePanel class="card ticket-panel" aria-labelledby="ticket-heading">
+    <div class="section-heading">
+      <h3 id="ticket-heading">Ticket files · {{ p.body['title'] }}</h3>
+      <button (click)="filePlan.set(null)" [disabled]="fileBusy()">Close files</button>
+    </div>
+    <p class="muted">
+      PDF, PNG or JPEG · 5 MiB each · 10 files per plan · 50 MiB per trip. Files are shared only
+      with trip members and stored on the laptop. Uploading, downloading and removing files requires
+      a connection. Download tickets before travelling; files are not cached offline by this app.
+    </p>
+    @if (fileError()) {
+      <p class="error" role="alert">{{ fileError() }}</p>
+    }
+    <button (click)="refreshFiles()" [disabled]="fileBusy()">
+      {{ fileBusy() ? 'Working…' : 'Refresh files' }}
+    </button>
+    @for (file of files(); track file.id) {
+      <div class="transaction-row">
+        <div class="row-main">
+          <strong>{{ file.name }}</strong
+          ><small>{{ (file.size / 1024).toFixed(1) }} KiB</small>
+        </div>
+        <div class="row-actions">
+          <button (click)="download(file)" [disabled]="fileBusy()">Download</button
+          ><button (click)="removeFile(file)" [disabled]="fileBusy()">Remove file</button>
+        </div>
+      </div>
+    } @empty {
+      @if (fileLoaded()) {
+        <p>No ticket files yet.</p>
+      }
+    }
+    <label
+      >Choose ticket file<input
+        #fileInput
+        type="file"
+        accept=".pdf,.png,.jpg,.jpeg"
+        (change)="chooseFile($event)"
+        [disabled]="fileBusy()"
+    /></label>
+    <button
+      class="primary"
+      (click)="upload()"
+      [disabled]="!selectedFile || fileBusy() || pending(p.id)"
+    >
+      Upload ticket
+    </button>
+  </section>
+}
+<dialog #planEditor aria-labelledby="plan-editor-heading">
+  <form (ngSubmit)="save()">
+    <div class="section-heading">
+      <div>
+        <span class="eyebrow">SHARED WITH YOUR TRIP</span>
+        <h2 id="plan-editor-heading">{{ editing ? 'Edit plan' : 'Add plan or note' }}</h2>
+      </div>
+      <button
+        type="button"
+        class="icon-button"
+        aria-label="Close plan form"
+        (click)="editor.nativeElement.close()"
+      >
+        ×
+      </button>
+    </div>
+    @if (error()) {
+      <p class="error" role="alert">{{ error() }}</p>
+    }
+    <label
+      >Title<input
+        name="title"
+        [(ngModel)]="draft['title']"
+        maxlength="160"
+        required
+        placeholder="e.g. Train to Goa, hotel check-in, packing list"
+    /></label>
+    <div class="form-grid">
+      <label
+        >Plan type<select name="planType" [(ngModel)]="draft['planType']">
+          @for (t of types; track t.value) {
+            <option [value]="t.value">{{ t.label }}</option>
+          }
+        </select></label
+      >
+      <label
+        >Status<select name="status" [(ngModel)]="draft['status']">
+          <option>Planned</option>
+          <option>Booked</option>
+          <option>Done</option>
+          <option>Cancelled</option>
+        </select></label
+      >
+      <label
+        >Start date<input
+          name="date"
+          type="date"
+          [(ngModel)]="draft['date']"
+          [required]="['ACTIVITY', 'TRAVEL', 'STAY'].includes(draft['planType'])"
+      /></label>
+      <label>Start time<input name="time" type="time" [(ngModel)]="draft['time']" /></label>
+      <label
+        >End date (optional)<input name="endDate" type="date" [(ngModel)]="draft['endDate']"
+      /></label>
+      <label
+        >End time (optional)<input name="endTime" type="time" [(ngModel)]="draft['endTime']"
+      /></label>
+    </div>
+    <small class="muted"
+      >Enter local dates and times at each location. For an overnight train, set the arrival date
+      too. Clear the start date for an undated note or contact.</small
+    >
+    @if (draft['planType'] === 'TRAVEL') {
+      <label
+        >Train number / travel service<input
+          name="service"
+          [(ngModel)]="draft['service']"
+          maxlength="160"
+          placeholder="Train number and name, flight or bus"
+      /></label>
+      <label>Seat / coach<input name="seat" [(ngModel)]="draft['seat']" maxlength="80" /></label>
+    }
+    <label
+      >{{ draft['planType'] === 'TRAVEL' ? 'Departure station / place' : 'Place / hotel address'
+      }}<input
+        name="location"
+        [(ngModel)]="draft['location']"
+        maxlength="300"
+        placeholder="Place name and city, address, or latitude,longitude"
+    /></label>
+    @if (draft['planType'] === 'TRAVEL') {
+      <label
+        >Arrival station / place<input
+          name="destination"
+          [(ngModel)]="draft['destination']"
+          maxlength="300"
+      /></label>
+    }
+    <div class="form-grid">
+      <label
+        >Contact name<input
+          name="contactName"
+          [(ngModel)]="draft['contactName']"
+          maxlength="100"
+          placeholder="Cab driver, hotel reception…"
+      /></label>
+      <label
+        >Phone number<input
+          name="phone"
+          type="tel"
+          [(ngModel)]="draft['phone']"
+          maxlength="30"
+          placeholder="Include country code"
+      /></label>
+    </div>
+    <details [open]="draft['planType'] === 'TRAVEL' || draft['planType'] === 'STAY'">
+      <summary>Booking and ticket details</summary>
+      <label
+        >Booking reference / PNR<input
+          name="bookingReference"
+          [(ngModel)]="draft['bookingReference']"
+          maxlength="80"
+      /></label>
+      <label
+        >Booking link<input
+          name="bookingUrl"
+          type="url"
+          [(ngModel)]="draft['bookingUrl']"
+          maxlength="2000"
+          placeholder="https://…"
+      /></label>
+      <small class="muted"
+        >Save the plan, then select Ticket files to upload PDFs or images. All trip members can view
+        booking details; only share information they need.</small
+      >
+    </details>
+    <label
+      >Notes<textarea
+        name="notes"
+        [(ngModel)]="draft['notes']"
+        maxlength="2000"
+        rows="5"
+        placeholder="Plans, reminders, check-in instructions or anything useful"
+      ></textarea>
+    </label>
+    <div class="dialog-actions">
+      <button type="button" (click)="editor.nativeElement.close()">Cancel</button
+      ><button class="primary" [disabled]="busy()">{{ busy() ? 'Saving…' : 'Save plan' }}</button>
+    </div>
+  </form>
+</dialog>

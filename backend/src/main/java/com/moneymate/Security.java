@@ -58,10 +58,35 @@ class Security {
                 response.setHeader("Referrer-Policy", "no-referrer");
                 response.setHeader("X-Content-Type-Options", "nosniff");
                 response.setHeader("X-Frame-Options", "DENY");
+                String header = request.getHeader("Authorization");
+                if (header != null && header.startsWith("Bearer ") && header.length() < 200) {
+                  UUID user = auth.authenticate(header.substring(7));
+                  if (user != null)
+                    SecurityContextHolder.getContext()
+                        .setAuthentication(
+                            new UsernamePasswordAuthenticationToken(
+                                user.toString(), null, List.of()));
+                }
                 HttpServletRequest bounded = request;
                 if (request.getMethod().equals("POST")) {
-                  byte[] body = request.getInputStream().readNBytes(65537);
-                  if (body.length > 65536) {
+                  boolean fileUpload = request.getRequestURI().matches("/api/trips/[0-9a-fA-F-]{36}/plans/[0-9a-fA-F-]{36}/files/[0-9a-fA-F-]{36}");
+                  if (fileUpload && SecurityContextHolder.getContext().getAuthentication() == null) {
+                    response.sendError(401);
+                    return;
+                  }
+                  if (fileUpload) {
+                    try {
+                      auth.throttle("file-upload:" + SecurityContextHolder.getContext().getAuthentication().getName(), 20);
+                    } catch (ApiError error) {
+                      response.setStatus(error.status);
+                      response.setContentType("application/json");
+                      response.getWriter().write("{\"message\":\"Too many uploads. Try again in a minute.\"}");
+                      return;
+                    }
+                  }
+                  int limit = fileUpload ? TripAttachments.MAX_BYTES : 65536;
+                  byte[] body = request.getInputStream().readNBytes(limit + 1);
+                  if (body.length > limit) {
                     response.sendError(413);
                     return;
                   }
@@ -87,15 +112,6 @@ class Security {
                           };
                         }
                       };
-                }
-                String header = request.getHeader("Authorization");
-                if (header != null && header.startsWith("Bearer ") && header.length() < 200) {
-                  UUID user = auth.authenticate(header.substring(7));
-                  if (user != null)
-                    SecurityContextHolder.getContext()
-                        .setAuthentication(
-                            new UsernamePasswordAuthenticationToken(
-                                user.toString(), null, List.of()));
                 }
                 chain.doFilter(bounded, response);
               }

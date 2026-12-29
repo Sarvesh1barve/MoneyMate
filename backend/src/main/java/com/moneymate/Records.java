@@ -191,10 +191,10 @@ public class Records {
                 "trip",
                 "participant",
                 "expense",
-                "settlement")
+                "settlement", "plan")
             .contains(op.kind),
         "Unknown record type.");
-    boolean shared = Set.of("participant", "expense", "settlement").contains(op.kind);
+    boolean shared = Set.of("participant", "expense", "settlement", "plan").contains(op.kind);
     ApiError.require(shared == (op.tripId != null), "Invalid record scope.");
     lockUser(user);
     Entry old = find(op.id);
@@ -274,6 +274,9 @@ public class Records {
           op.deleted,
           stringify(body),
           op.id);
+    if (op.deleted && Set.of("plan", "trip").contains(op.kind))
+      db.update("update trip_attachment set deleted=true,content=null where "
+          + (op.kind.equals("trip") ? "trip_id" : "plan_id") + "=? and deleted=false", op.id);
     if (op.kind.equals("trip") && old == null) {
       UUID participant = uuid(body, "ownerParticipantId");
       var participantBody = json.createObjectNode().put("name", text(body, "ownerName", 80));
@@ -506,6 +509,7 @@ public class Records {
         b.set("allocations", json.valueToTree(Money.split(amount, text(b, "method", 12), parts)));
         b.set("payers", json.valueToTree(List.of(new Money.Allocation(payer.id, amount))));
       }
+      case "plan" -> TripPlanning.validate(b);
       case "settlement" -> validateSettlement(user, op, old, b);
     }
   }

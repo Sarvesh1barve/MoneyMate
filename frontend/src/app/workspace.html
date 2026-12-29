@@ -679,7 +679,7 @@
           </section>
           <div class="tabs" role="tablist">
             @for (
-              tab of ['overview', 'expenses', 'participants', 'settlements', 'activity'];
+              tab of ['overview', 'planning', 'expenses', 'participants', 'settlements', 'activity'];
               track tab
             ) {
               <button
@@ -692,6 +692,9 @@
               </button>
             }
           </div>
+          @if (tripTab() === 'planning') {
+            <mm-trip-planner [tripId]="trip.id" />
+          }
           @if (tripTab() === 'overview') {
             <div class="dashboard-grid">
               <section class="card">

@@ -61,3 +61,17 @@ All routes are under `/api`. JSON only. Authenticated routes require `Authorizat
 - `settlement`: `from,to,amount,currency,status`; envelope `tripId` required. Creation must be Pending and within current outstanding balances. Parties/amount are immutable. Mark Paid, then Confirmed; confirmation revalidates balances. Cancel rather than delete.
 
 Soft delete by submitting the existing identity/scope with `deleted:true` and its expected version. The server retains the canonical body as a tombstone. Activity is server-generated, not writable by clients.
+
+
+## Trip plans and tickets
+
+`POST /api/sync` also accepts `kind: "plan"`, with required `tripId`, `title`, `planType` (`NOTE`, `ACTIVITY`, `TRAVEL`, `STAY`, `CONTACT`) and `status` (`Planned`, `Booked`, `Done`, `Cancelled`). Optional body fields: `notes` (2000 characters), `date`, `time`, `endDate`, `endTime`, `service`, `bookingReference`, `seat`, `location`, `destination`, `contactName`, `phone`, `bookingUrl`. Activities/travel/stays require a start date. Times use `HH:mm`, dates use `YYYY-MM-DD`; booking URLs must be HTTPS without embedded credentials. Plan records appear in the normal authorized snapshot.
+
+File routes (bearer authorization required on every request):
+
+- `GET /api/trips/{trip}/plans/{plan}/files`: metadata list.
+- `POST /api/trips/{trip}/plans/{plan}/files/{uuid}?name={encodedFilename}`: raw `application/octet-stream` bytes. Use the same UUID and bytes when retrying an uncertain response. Accepts PDF/PNG/JPEG, maximum 5 MiB, 10 files per plan, 50 MiB per trip.
+- `GET /api/trips/{trip}/plans/{plan}/files/{uuid}`: attachment download; no public file URLs or tokens in query strings.
+- `DELETE /api/trips/{trip}/plans/{plan}/files/{uuid}`: idempotent removal by a current member, retaining a tombstone.
+
+Deleting the parent plan/trip clears its file contents. Revoked members cannot list, upload, download or delete files. File operations require connectivity and do not enter the JSON sync outbox.

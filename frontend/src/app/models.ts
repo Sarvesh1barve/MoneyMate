@@ -7,7 +7,8 @@ export type Kind =
   | 'trip'
   | 'participant'
   | 'expense'
-  | 'settlement';
+  | 'settlement'
+  | 'plan';
 export type Body = Record<string, any>;
 export interface Entry {
   id: string;

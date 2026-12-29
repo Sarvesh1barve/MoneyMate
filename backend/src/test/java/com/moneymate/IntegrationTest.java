@@ -79,6 +79,76 @@ class IntegrationTest {
   }
 
   @Test
+  void sharedPlansAndTicketsRespectMembershipVersionsAndRetries() throws Exception {
+    UUID[] t = trip();
+    UUID plan = UUID.randomUUID(), file = UUID.randomUUID();
+    ObjectNode detail = body("title", "Train to Goa", "planType", "TRAVEL", "status", "Booked",
+        "date", "2027-01-03", "time", "23:15", "endDate", "2027-01-04", "endTime", "07:30",
+        "service", "Konkan train", "location", "Mumbai", "destination", "Madgaon",
+        "bookingUrl", "https://example.com/ticket", "notes", "Meet at the station");
+    var create = op("plan", plan, t[0], 0, detail);
+    postJson("/sync", create, b, 403);
+    var saved = postJson("/sync", create, a, 200);
+    assertEquals(saved, postJson("/sync", create, a, 200));
+    assertFalse(sync(b).toString().contains(plan.toString()));
+    postJson("/invitations/join", body("token", invite(t)), b, 200);
+    assertTrue(sync(b).toString().contains(plan.toString()));
+    detail.put("notes", "Bob added the platform");
+    postJson("/sync", op("plan", plan, t[0], 1, detail), b, 200);
+    postJson("/sync", op("plan", plan, t[0], 1, detail), a, 409);
+    String path = "/api/trips/" + t[0] + "/plans/" + plan + "/files";
+    byte[] pdf = "%PDF-1.4\nTest ticket\n%%EOF".getBytes(StandardCharsets.US_ASCII);
+    mvc.perform(post(path + "/" + file).param("name", "ticket.pdf").contentType("application/octet-stream").content(pdf)).andExpect(status().isUnauthorized());
+    mvc.perform(post(path + "/" + file).param("name", "ticket.pdf").header("Authorization", "Bearer " + c.token()).contentType("application/octet-stream").content(pdf)).andExpect(status().isForbidden());
+    for (int i=0;i<2;i++)
+      mvc.perform(post(path + "/" + file).param("name", "ticket.pdf").header("Authorization", "Bearer " + b.token()).contentType("application/octet-stream").content(pdf)).andExpect(status().isOk());
+    var listed = mvc.perform(get(path).header("Authorization", "Bearer " + a.token())).andExpect(status().isOk()).andReturn();
+    assertEquals(1, json.readTree(listed.getResponse().getContentAsString()).size());
+    mvc.perform(get(path + "/" + file).header("Authorization", "Bearer " + a.token()))
+        .andExpect(status().isOk()).andExpect(content().bytes(pdf))
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(header().string("Content-Type", "application/octet-stream"));
+    assertFalse(sync(a).toString().contains("Test ticket"));
+    mvc.perform(post(path + "/" + file).param("name", "changed.pdf").header("Authorization", "Bearer " + a.token()).contentType("application/octet-stream").content(pdf)).andExpect(status().isConflict());
+    mvc.perform(get(path + "/" + file).header("Authorization", "Bearer " + c.token())).andExpect(status().isForbidden());
+    mvc.perform(delete("/api/trips/" + t[0] + "/members/" + b.user().id()).header("Authorization", "Bearer " + a.token())).andExpect(status().isOk());
+    mvc.perform(get(path).header("Authorization", "Bearer " + b.token())).andExpect(status().isForbidden());
+    mvc.perform(get(path + "/" + file).header("Authorization", "Bearer " + b.token())).andExpect(status().isForbidden());
+    postJson("/sync", create, b, 403);
+    postJson("/sync", new Records.Operation(UUID.randomUUID(), plan,"plan",t[0],2,true,detail),a,200);
+    mvc.perform(get(path + "/" + file).header("Authorization", "Bearer " + a.token())).andExpect(status().isNotFound());
+    assertEquals(0, records.database().queryForObject("select count(*) from trip_attachment where id=? and content is not null", Integer.class,file));
+    postJson("/sync", op("plan",plan,t[0],3,detail),a,409);
+  }
+
+  @Test
+  void plansValidateDatesLinksAndTicketFileBoundaries() throws Exception {
+    UUID[] t = trip(); UUID plan = UUID.randomUUID();
+    ObjectNode detail = body("title","Hotel","planType","STAY","status","Planned","date","2027-01-05","endDate","2027-01-04");
+    postJson("/sync",op("plan",plan,t[0],0,detail),a,400);
+    detail.put("endDate","2027-01-05").put("time","25:30");
+    postJson("/sync",op("plan",plan,t[0],0,detail),a,400);
+    detail.put("time","09:00").put("bookingUrl","javascript:alert(1)");
+    postJson("/sync",op("plan",plan,t[0],0,detail),a,400);
+    detail.put("bookingUrl","https://user:secret@example.com");
+    postJson("/sync",op("plan",plan,t[0],0,detail),a,400);
+    detail.put("bookingUrl","");
+    postJson("/sync",op("plan",plan,null,0,detail),a,400);
+    postJson("/sync",op("plan",plan,t[0],0,detail),a,200);
+    String path = "/api/trips/"+t[0]+"/plans/"+plan+"/files/";
+    byte[] pdf = "%PDF-1.4\nTest\n%%EOF".getBytes(StandardCharsets.US_ASCII);
+    for (String name : List.of("../ticket.pdf","ticket.html"))
+      mvc.perform(post(path+UUID.randomUUID()).param("name",name).header("Authorization","Bearer "+a.token()).contentType("application/octet-stream").content(pdf)).andExpect(status().isBadRequest());
+    mvc.perform(post(path+UUID.randomUUID()).param("name","ticket.pdf").header("Authorization","Bearer "+a.token()).contentType("application/octet-stream").content("<html>bad</html>")).andExpect(status().isBadRequest());
+    mvc.perform(post(path+UUID.randomUUID()).param("name","ticket.pdf").header("Authorization","Bearer "+a.token()).contentType("application/octet-stream").content(new byte[TripAttachments.MAX_BYTES+1])).andExpect(status().isPayloadTooLarge());
+    UUID file=UUID.randomUUID();
+    mvc.perform(post(path+file).param("name","ticket.pdf").header("Authorization","Bearer "+a.token()).contentType("application/octet-stream").content(pdf)).andExpect(status().isOk());
+    for(int i=0;i<2;i++) mvc.perform(delete(path+file).header("Authorization","Bearer "+a.token())).andExpect(status().isOk());
+    mvc.perform(post(path+file).param("name","ticket.pdf").header("Authorization","Bearer "+a.token()).contentType("application/octet-stream").content(pdf)).andExpect(status().isConflict());
+    mvc.perform(get(path+file).header("Authorization","Bearer "+a.token())).andExpect(status().isNotFound());
+  }
+
+  @Test
   void emailedPasswordResetIsSingleUseAndRevokesSessions() throws Exception {
     var account = auth.register(new Auth.Credentials("reset-user@test.invalid", "Original-long-password!", "Reset User"));
     var unknown = postJson("/auth/password-reset/request", body("email", "missing@test.invalid"), null, 200);

@@ -18,6 +18,7 @@ data/
 playwright-report/
 test-results/
 .playwright-cli/
+output/playwright/
 application-local.*
 frontend/public/config.local.json
 .DS_Store

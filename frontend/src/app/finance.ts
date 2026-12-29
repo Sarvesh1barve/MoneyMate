@@ -1,4 +1,5 @@
 import { Allocation, Body, Entry, Part, Transfer } from './models';
+import { validatePlan } from './trip-planning';
 
 export const MAX_MONEY = 9_000_000_000_000;
 export function digits(currency = 'INR'): number {
@@ -192,6 +193,7 @@ export function settlements(net: { id: string; net: number }[]): Transfer[] {
   return result;
 }
 export function validate(kind: string, b: Body) {
+  if (kind === 'plan') validatePlan(b, validDate);
   if (kind === 'participant' && b['active'] !== undefined && typeof b['active'] !== 'boolean')
     throw Error('Participant status is invalid.');
   if (
