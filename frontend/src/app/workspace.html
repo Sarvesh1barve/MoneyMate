@@ -199,13 +199,7 @@
                   >Use at least 8 characters. A unique passphrase of 12 or more is safer. Passwords are hashed on the server.</small
                 >
               }
-              <label class="remember-option"
-                ><input type="checkbox" name="remember" [(ngModel)]="remember" />Keep me signed in
-                on this device for 30 days</label
-              >
-              <small class="muted"
-                >Choose this only on your own device. Signing out removes remembered access.</small
-              >
+              <small class="muted">This device stays signed in. Sign out after using a shared device.</small>
               <button class="primary full" [disabled]="saving() || !s.apiUrl()">
                 {{ saving() ? 'Connecting…' : register ? 'Create account' : 'Sign in' }}
                 <span>→</span>
@@ -747,6 +741,20 @@
             </div>
           }
           @if (tripTab() === 'expenses') {
+            <details class="card">
+              <summary>Trip fund · {{ amount(fundCash(), tripCurrency()) }} available</summary>
+              <p>Contributions minus fund payments and refunds. A negative balance needs a top-up.</p>
+              @if (owner()) {
+                <label>Amount per person<input inputmode="decimal" [(ngModel)]="perPerson" /></label>
+                <button class="small" (click)="fillFund()">Fill for everyone</button>
+                <p>Adjust group totals below. Leave unpaid rows blank.</p>
+                @for (p of activeTripParticipants(); track p.id) {
+                  <label>{{ groupName(p) }}<input inputmode="decimal" [disabled]="saving()" [(ngModel)]="deposits[p.id]" /></label>
+                }
+                <button class="primary" [disabled]="saving()" (click)="collectFund()">Record money received</button>
+              } @else { <p>The trip owner records contributions.</p> }
+              <p>View contributions and refunds in Settlements.</p>
+            </details>
             <section class="card trip-expense-list">
               <div class="filters trip-expense-filters">
                 <label class="search-label"
@@ -868,7 +876,7 @@
                 <div class="transaction-row">
                   <span class="avatar">{{ p.body['name'].charAt(0) }}</span>
                   <div class="row-main">
-                    <strong>{{ p.body['name'] }}</strong
+                    <strong>{{ groupName(p) }}</strong
                     ><small>{{
                       member(p.id)
                         ? member(p.id)!.role + ' · linked account'
@@ -883,19 +891,19 @@
                         @if (p.body['active'] === false) {
                           <button class="small" (click)="setParticipantActive(p, true)">Restore</button>
                         } @else {
-                          <button class="small" (click)="open('participant', p)">Edit name</button>
+                          <button class="small" (click)="open('participant', p)">Edit person</button>
                           @if (owner()) {
                             <button class="small" [disabled]="!s.authenticated()" (click)="invite(p.id)">Invite</button>
                           }
                           <button class="small danger-text" (click)="setParticipantActive(p, false)">Remove</button>
                         }
                       } @else if (owner() && member(p.id)!.role !== 'OWNER') {
-                        <button class="small" (click)="open('participant', p)">Edit name</button>
+                        <button class="small" (click)="open('participant', p)">Edit person</button>
                         <button class="small danger-text" (click)="revoke(member(p.id)!.userId)">
                           Remove access
                         </button>
                       } @else if (owner()) {
-                        <button class="small" (click)="open('participant', p)">Edit name</button>
+                        <button class="small" (click)="open('participant', p)">Edit person</button>
                       }
                     </div>
                   }
@@ -1088,8 +1096,8 @@
             <p>
               {{
                 s.remembered()
-                  ? 'This browser remembers your sign-in for up to 30 days.'
-                  : 'This browser uses a temporary sign-in. To remember it, sign in again and select “Keep me signed in”.'
+                  ? 'This device stays signed in until logout or 90 days of inactivity.'
+                  : 'Temporary session. Sign in again to enable device access.'
               }}
             </p>
             <p>
@@ -1386,6 +1394,8 @@
       </p>
     }
     @if (kind === 'participant') {
+      <label>Additional guests (0–99)<input type="number" min="0" max="99" name="guests" placeholder="0" [(ngModel)]="draft['guests']" /></label>
+      <small>{{ 1 + (draft['guests'] || 0) }} people for future equal splits. This person handles the combined balance.</small>
       <p class="muted">
         This person does not need an account or phone. Include them when splitting expenses. Only an invitation can give an account trip access.
       </p>
@@ -1394,13 +1404,14 @@
       <div class="form-grid">
         <label
           >Paid by<select name="payer" [(ngModel)]="draft['payerId']" required>
+            <option [value]="trip()!.id">Trip fund</option>
             @for (p of expenseParticipants(); track p.id) {
               <option [value]="p.id">{{ p.body['name'] }}</option>
             }
           </select></label
         ><label
           >Split method<select name="splitMethod" [(ngModel)]="draft['method']">
-            <option value="EQUAL">Equally</option>
+            <option value="EQUAL">Equally per person</option>
             <option value="SELECTED">Selected participants equally</option>
             <option value="EXACT">Exact amounts</option>
             <option value="PERCENT">Percentages</option>
@@ -1409,15 +1420,19 @@
         >
       </div>
       <fieldset>
-        <legend>Included participants</legend>
+        <legend>{{ selectedCount() }} of {{ expenseParticipants().length }} selected</legend>
+        <button type="button" class="small" (click)="selectAllPeople(true)">Select all</button>
+        <button type="button" class="small" (click)="selectAllPeople(false)">Clear all</button>
+        <input type="search" name="participantSearch" placeholder="Find people" [(ngModel)]="searchPeople" />
+        <div style="max-height:32vh;overflow:auto">
         @for (p of expenseParticipants(); track p.id) {
-          <div class="split-input">
+          <div class="split-input" [style.display]="groupName(p).toLowerCase().includes(searchPeople.trim().toLowerCase()) ? null : 'none'">
             <label class="checkbox-label"
               ><input
                 type="checkbox"
                 [name]="'selected-' + p.id"
                 [(ngModel)]="selectedParts[p.id]"
-              />{{ p.body['name'] }}</label
+              />{{ groupName(p) }}</label
             >
             @if (['EXACT', 'PERCENT', 'SHARES'].includes(draft['method']) && selectedParts[p.id]) {
               <label class="split-value"
@@ -1436,6 +1451,7 @@
             }
           </div>
         }
+        </div>
       </fieldset>
       <p class="muted">
         Rounding uses integer minor units with deterministic remainder allocation. Exact amounts

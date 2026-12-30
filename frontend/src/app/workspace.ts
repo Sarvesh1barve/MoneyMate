@@ -57,7 +57,7 @@ export class Workspace {
   joinCode = '';
   invitation = '';
   inviteBusy = false;
-  remember = false;
+  remember = true;
   passkeyName = '';
   readonly passkeySupported = typeof PublicKeyCredential !== 'undefined' && !!navigator.credentials;
   private lastJoinAttempt = '';
@@ -131,6 +131,7 @@ export class Workspace {
     return finance.money(n, currency);
   }
   label(id: string) {
+    if (id && id === this.trip()?.id) return 'Trip fund';
     return this.s.entries().find((e) => e.id === id)?.body['name'] || 'Unassigned';
   }
   transactions() {
@@ -193,6 +194,46 @@ export class Workspace {
   activeTripParticipants() {
     return this.tripRows('participant').filter((p) => p.body['active'] !== false);
   }
+  searchPeople = '';
+  deposits: Record<string, string> = {};
+  perPerson = '';
+  groupName(p: Entry) {
+    return p.body['name'] + (p.body['guests'] ? ' +' + p.body['guests'] : '');
+  }
+  selectedCount() {
+    return this.expenseParticipants().filter(p => this.selectedParts[p.id]).length;
+  }
+  selectAllPeople(selected: boolean) {
+    for (const p of this.expenseParticipants()) this.selectedParts[p.id] = selected;
+  }
+  fundCash() {
+    return -(this.balances().find(row => row.id === this.trip()?.id)?.net || 0);
+  }
+  fillFund() {
+    return this.action(async () => {
+      const unit = finance.minor(this.perPerson, this.tripCurrency());
+      this.deposits = Object.fromEntries(this.activeTripParticipants().map(p =>
+        [p.id, finance.major(unit * (1 + (p.body['guests'] || 0)), this.tripCurrency())]));
+    });
+  }
+  collectFund() {
+    const trip = this.trip()!;
+    if (this.saving()) return;
+    this.saving.set(true);
+    const amounts = this.deposits;
+    return this.action(async () => {
+      const rows = this.activeTripParticipants().filter(p => this.deposits[p.id]?.trim())
+        .map(p => ({from:p.id, to:trip.id, currency:this.tripCurrency(),
+          amount:finance.minor(this.deposits[p.id], this.tripCurrency()), status:'Confirmed'}));
+      if (!rows.length || rows.some(c => c.amount <= 0))
+        throw Error('Enter positive amounts received. Leave unpaid rows blank.');
+      for (const c of rows) {
+        await this.s.save('settlement', c, trip.id);
+        delete amounts[c.from];
+      }
+      this.perPerson = '';
+    }, 'Contributions recorded. See Settlements for the ledger.').finally(() => this.saving.set(false));
+  }
   expenseParticipants() {
     const previous = new Set<string>(
       this.editing && this.kind === 'expense'
@@ -242,6 +283,7 @@ export class Workspace {
     return (
       (
         {
+          GROUP: 'Equal per person',
           EQUAL: 'Split equally',
           SELECTED: 'Split equally among selected people',
           EXACT: 'Split by exact amounts',
@@ -373,7 +415,9 @@ export class Workspace {
       const ownParticipant = this.s
         .members()
         .find((m) => m.tripId === this.trip()?.id && m.userId === this.s.user()?.id)?.participantId;
+      if (this.draft['method'] === 'GROUP') this.draft['method'] = 'EQUAL';
       this.draft['payerId'] ||= ownParticipant || this.activeTripParticipants()[0]?.id;
+      this.searchPeople = '';
       this.selectedParts = {};
       this.splitValues = {};
       for (const p of this.expenseParticipants()) {
@@ -406,19 +450,29 @@ export class Workspace {
         b['ownerParticipantId'] = crypto.randomUUID();
         b['ownerName'] = this.s.user()!.name;
       }
-      if (this.kind === 'expense')
+      if (this.kind === 'participant') b['guests'] = Number(b['guests'] || 0);
+      if (this.kind === 'expense') {
+        const grouped = this.expenseParticipants().some(p => this.selectedParts[p.id] && p.body['guests']);
+        if (['EQUAL', 'SELECTED'].includes(b['method']) && (grouped || this.editing?.body['method'] === 'GROUP'))
+          b['method'] = 'GROUP';
+        const previous = this.editing?.body;
+        const sizes = new Map<string,number>();
+        if (previous && ['GROUP','EQUAL','SELECTED'].includes(previous['method']))
+          for (const part of previous['parts'])
+            sizes.set(part.participantId, previous['method'] === 'GROUP' ? part.value : 1);
         b['parts'] = this.expenseParticipants()
           .filter((p) => this.selectedParts[p.id])
           .map((p) => ({
             participantId: p.id,
-            value: ['EQUAL', 'SELECTED'].includes(b['method'])
-              ? 1
+            value: b['method'] === 'GROUP'
+              ? sizes.get(p.id) ?? (1 + (p.body['guests'] || 0))
               : b['method'] === 'EXACT'
                 ? finance.minor(this.splitValues[p.id], b['currency'])
                 : b['method'] === 'PERCENT'
                   ? finance.minor(this.splitValues[p.id], 'INR')
                   : Number(this.splitValues[p.id]),
           }));
+      }
       const entry = await this.s.save(
         this.kind,
         b,
@@ -465,6 +519,8 @@ export class Workspace {
     this.notice.set('Copied to clipboard.');
   }
   selectTrip(id: string) {
+    this.deposits = {};
+    this.perPerson = "";
     this.selectedTrip.set(id);
     this.invitation = '';
     this.clearTripExpenseFilters();

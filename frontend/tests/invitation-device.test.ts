@@ -57,8 +57,8 @@ test('remembered device signs a challenge without exposing a persistent bearer t
     throw Error('Unexpected endpoint');
   };
   await flow.remember(api, 'alice', 'Test browser');
-  const reopened = new DeviceSignIn(new Cache(database), () => 'https://backend.example');
-  // The stored key is non-extractable and remains scoped to this backend origin.
+  const reopened = new DeviceSignIn(new Cache(database), () => 'https://new-tunnel.example');
+  // A tunnel change still requires the server to verify the device proof.
   assert.equal((await flow.read())?.privateKey.extractable, false);
   assert.equal((await reopened.restore(api, 'alice'))?.user.id, 'alice');
   assert.equal(await flow.restore(api, 'bob'), null);

@@ -469,6 +469,7 @@ public class Records {
         }
       }
       case "participant" -> {
+        if (b.has("guests")) number(b, "guests", 0, 99);
         text(b, "name", 80);
         if (!b.has("active"))
           b.put("active", old == null || old.body.path("active").asBoolean(true));
@@ -499,10 +500,13 @@ public class Records {
         Entry trip = find(op.tripId);
         ApiError.require(
             trip.body.path("currency").equals(b.path("currency")), "Currency must match the trip.");
-        Entry payer = reference(uuid(b, "payerId"), "participant", user, op.tripId);
+        UUID payerId = uuid(b, "payerId");
+        if (!payerId.equals(op.tripId)) {
+        Entry payer = reference(payerId, "participant", user, op.tripId);
         ApiError.require(!payer.deleted && (payer.body.path("active").asBoolean(true)
             || (old != null && old.body.path("payerId").asText().equals(payer.id.toString()))),
             "Payer is inactive.");
+        }
         ApiError.require(b.path("parts").isArray(), "Choose split participants.");
         var parts = new ArrayList<Money.Part>();
         for (JsonNode part : b.path("parts")) {
@@ -511,10 +515,20 @@ public class Records {
           ApiError.require(!participant.deleted && (participant.body.path("active").asBoolean(true)
               || (old != null && containsParticipant(old.body.path("parts"), id))),
               "Split participant is inactive.");
-          parts.add(new Money.Part(id, number(part, "value", 0, Money.MAX)));
+          long value = number(part, "value", 0, Money.MAX);
+          if ("GROUP".equals(b.path("method").asText())) {
+            long size = 1L + participant.body.path("guests").asInt();
+            boolean saved = false;
+            if (old != null && "GROUP".equals(old.body.path("method").asText()))
+              for (JsonNode prior : old.body.path("parts"))
+                if (id.toString().equals(prior.path("participantId").asText())
+                    && prior.path("value").asLong() == value) saved = true;
+            ApiError.require(saved || value == size, "Group size changed. Review the split.");
+          }
+          parts.add(new Money.Part(id, value));
         }
-        b.set("allocations", json.valueToTree(Money.split(amount, text(b, "method", 12), parts)));
-        b.set("payers", json.valueToTree(List.of(new Money.Allocation(payer.id, amount))));
+        b.set("allocations", json.valueToTree(Money.split(amount, "GROUP".equals(b.path("method").asText()) ? "SHARES" : text(b, "method", 12), parts)));
+        b.set("payers", json.valueToTree(List.of(new Money.Allocation(payerId, amount))));
       }
       case "plan" -> TripPlanning.validate(b);
       case "settlement" -> validateSettlement(user, op, old, b);
@@ -523,8 +537,8 @@ public class Records {
 
   void validateSettlement(UUID user, Operation op, Entry old, ObjectNode b) {
     UUID from = uuid(b, "from"), to = uuid(b, "to");
-    reference(from, "participant", user, op.tripId);
-    reference(to, "participant", user, op.tripId);
+    if (!from.equals(op.tripId)) reference(from, "participant", user, op.tripId);
+    if (!to.equals(op.tripId)) reference(to, "participant", user, op.tripId);
     ApiError.require(!from.equals(to), "Choose different participants.");
     long amount = number(b, "amount", 1, Money.MAX);
     currency(b);
@@ -536,6 +550,7 @@ public class Records {
         "Invalid settlement status.");
     var member = requireMember(op.tripId, user);
     boolean owner = member.role.equals("OWNER");
+    if (old == null && owner && to.equals(op.tripId) && status.equals("Confirmed")) return;
     if (old == null) ApiError.require(status.equals("Pending"), "New settlements start Pending.");
     else {
       for (String key : List.of("from", "to", "amount", "currency"))

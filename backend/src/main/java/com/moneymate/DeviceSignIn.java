@@ -70,7 +70,7 @@ public class DeviceSignIn {
       ApiError.require(key.getParams().getOrder().equals(expected.getOrder()) && key.getParams().getCurve().equals(expected.getCurve()), "Unsupported device key.");
     } catch (GeneralSecurityException | IllegalArgumentException e) { throw new ApiError(400, "Invalid device key."); }
     ApiError.require(db.queryForObject("select count(*) from remembered_device where user_id=? and expires_at>now()", Integer.class, user) < 10, "Remove an old remembered device first (maximum 10).");
-    Instant expiry = Instant.now().plusSeconds(30L * 86400);
+    Instant expiry = Instant.now().plusSeconds(90L * 86400);
     db.update("insert into remembered_device(id,user_id,public_key,origin,name,expires_at) values (?,?,?,?,?,?)", input.id(), user, input.publicKey(), origin, input.name().strip(), Timestamp.from(expiry));
     db.update("update auth_session set device_id=? where token_hash=?", input.id(), Auth.hash(token));
     return Map.of("id", input.id(), "expiresAt", expiry);
@@ -100,7 +100,7 @@ public class DeviceSignIn {
       verifier.update(value.substring(value.indexOf('\n') + 1).getBytes(StandardCharsets.UTF_8));
       if (!verifier.verify(Base64.getUrlDecoder().decode(proof.signature()))) throw new GeneralSecurityException();
     } catch (GeneralSecurityException | IllegalArgumentException e) { throw new ApiError(401, "Device sign-in failed."); }
-    db.update("update remembered_device set last_used_at=now() where id=?", proof.deviceId());
+    db.update("update remembered_device set last_used_at=now(), expires_at=now()+interval '90 days' where id=?", proof.deviceId());
     return auth.issueDevice((UUID) device.get("user_id"), proof.deviceId());
   }
 

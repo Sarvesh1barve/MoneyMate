@@ -58,7 +58,7 @@ export function split(amount: number, method: string, input: Part[]): Allocation
       throw Error('Exact splits must equal the expense amount.');
     return parts.map((p) => ({ participantId: p.participantId, amount: p.value }));
   }
-  if (!['EQUAL', 'SELECTED', 'PERCENT', 'SHARES'].includes(method))
+  if (!['EQUAL', 'SELECTED', 'PERCENT', 'SHARES', 'GROUP'].includes(method))
     throw Error('Unknown split method.');
   const equal = ['EQUAL', 'SELECTED'].includes(method);
   const weights = parts.map((p) => (equal ? 1 : p.value));
@@ -154,6 +154,8 @@ export function tripBalances(entries: Entry[], tripId: string) {
   active(entries, 'participant')
     .filter((e) => e.tripId === tripId)
     .forEach((p) => map.set(p.id, { id: p.id, paid: 0, owed: 0, net: 0 }));
+  const fund = { id: tripId, paid: 0, owed: 0, net: 0 };
+  map.set(tripId, fund);
   for (const e of active(entries, 'expense').filter((e) => e.tripId === tripId)) {
     const payer = map.get(e.body['payerId']);
     if (payer) payer.paid += e.body['amount'];
@@ -171,6 +173,7 @@ export function tripBalances(entries: Entry[], tripId: string) {
     if (from) from.net += e.body['amount'];
     if (to) to.net -= e.body['amount'];
   }
+  if (!fund.net && !fund.paid) map.delete(tripId);
   return [...map.values()];
 }
 export function settlements(net: { id: string; net: number }[]): Transfer[] {
@@ -221,6 +224,8 @@ export function validate(kind: string, b: Body) {
   )
     throw Error('Choose two different accounts for a transfer.');
   if (kind === 'expense') {
+    if (b['method'] === 'GROUP' && b['parts'].some((part: Part) => part.value < 1 || part.value > 100))
+      throw Error('Choose a group size between 1 and 100.');
     b['allocations'] = split(b['amount'], b['method'], b['parts']);
     b['payers'] = [{ participantId: b['payerId'], amount: b['amount'] }];
     if (!b['payerId']) throw Error('Choose a payer.');

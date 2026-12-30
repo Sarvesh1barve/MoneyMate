@@ -99,7 +99,6 @@ test('saved PDF and image open after a fully offline reload; sync deletion and l
   await page.goto('./');
   await page.getByLabel('Email', { exact: true }).fill(email);
   await page.getByLabel('Password', { exact: true }).fill(password);
-  await page.getByLabel('Keep me signed in on this device for 30 days').check();
   await page.getByRole('button', { name: 'Sign in →', exact: true }).click();
   await expect(page.locator('.status')).toHaveText('Synced');
   await page.goto(`./#/trips?trip=${trip}`);

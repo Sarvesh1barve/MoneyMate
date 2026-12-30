@@ -489,6 +489,24 @@ class IntegrationTest {
   }
 
   @Test
+  void fundContributionsRequireOwnerAndGroupSizeIsChecked() throws Exception {
+    var t = trip();
+    postJson("/invitations/join", body("token", invite(t)), b, 200);
+    var payment = op("settlement", UUID.randomUUID(), t[0], 0,
+        body("from", t[2], "to", t[0], "amount", 700, "currency", "INR", "status", "Confirmed"));
+    postJson("/sync", payment, b, 400);
+    postJson("/sync", payment, a, 200);
+    postJson("/sync", op("participant", t[1], t[0], 1, body("name", "Alice", "guests", 5)), a, 200);
+    var dinner = body("description", "Dinner", "date", "2026-10-01", "currency", "INR",
+        "amount", 700, "payerId", t[0], "method", "GROUP", "parts",
+        List.of(body("participantId", t[1], "value", 6), body("participantId", t[2], "value", 1)));
+    var result = postJson("/sync", op("expense", UUID.randomUUID(), t[0], 0, dinner), b, 200);
+    assertTrue(result.path("body").path("allocations").findValues("amount").stream().anyMatch(n -> n.asLong() == 600));
+    ((ObjectNode)dinner.path("parts").get(0)).put("value", 5);
+    postJson("/sync", op("expense", UUID.randomUUID(), t[0], 0, dinner), b, 400);
+  }
+
+  @Test
   void tripMembersManageUnlinkedPeopleWithoutLosingTheirBalances() throws Exception {
     UUID[] trip = trip();
     postJson("/invitations/join", body("token", invite(trip)), b, 200);

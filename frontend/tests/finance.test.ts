@@ -218,3 +218,18 @@ test('monthly budgets clamp month-end boundaries without date overflow', () => {
   assert.equal(budgetEnd({ startDate: '2026-01-31', period: 'MONTH' }), '2026-02-27');
   assert.equal(budgetEnd({ startDate: '2024-01-31', period: 'MONTH' }), '2024-02-28');
 });
+
+test('group shares and unequal deposits leave only the unused fund to refund', () => {
+  const allocations = split(701, 'GROUP', [
+    {participantId:'a',value:6}, {participantId:'b',value:1}
+  ]);
+  assert.deepEqual(allocations.map(x => x.amount), [601,100]);
+  const rows = [
+    entry('participant','a',{guests:5},'trip'),
+    entry('participant','b',{},'trip'),
+    entry('settlement','one',{from:'a',to:'trip',amount:650,status:'Confirmed'},'trip'),
+    entry('settlement','two',{from:'b',to:'trip',amount:100,status:'Confirmed'},'trip'),
+    entry('expense','e',{payerId:'trip',amount:701,allocations},'trip')
+  ];
+  assert.deepEqual(settlements(tripBalances(rows,'trip')), [{from:'trip',to:'a',amount:49}]);
+});

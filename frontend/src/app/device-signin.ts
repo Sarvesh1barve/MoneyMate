@@ -23,10 +23,19 @@ export class DeviceSignIn {
     private endpoint: () => string,
   ) {}
   private key() {
-    return `device:${this.endpoint()}`;
+    return "device:personal";
   }
-  read() {
-    return this.cache.meta<RememberedDevice>(this.key());
+  async read() {
+    if (!this.endpoint()) return undefined;
+    const current = await this.cache.meta<RememberedDevice>(this.key());
+    if (current) return current;
+    const legacy = `device:${this.endpoint()}`;
+    const previous = await this.cache.meta<RememberedDevice>(legacy);
+    if (previous) {
+      await this.cache.setMeta(this.key(), previous);
+      await this.cache.deleteMeta(legacy);
+    }
+    return previous;
   }
   forget() {
     return this.cache.deleteMeta(this.key());
@@ -56,10 +65,7 @@ export class DeviceSignIn {
   async restore(api: Api, expectedUser?: string) {
     const device = await this.read();
     if (!device || (expectedUser && expectedUser !== device.userId)) return null;
-    if (Date.parse(device.expiresAt) <= Date.now()) {
-      await this.forget();
-      return null;
-    }
+
     const challenge = await api('/auth/device/challenge', 'POST', { deviceId: device.id });
     const signature = encode(
       await crypto.subtle.sign(

@@ -25,7 +25,6 @@ test('mobile can create two trips, invite by link, explain a split, and restore 
   await owner.getByLabel('Your name').fill('Alice');
   await owner.getByLabel('Email').fill(`alice-flow-${suffix}@test.invalid`);
   await owner.getByLabel('Password').fill('MoneyMate-flow-password!');
-  await owner.getByLabel('Keep me signed in on this device for 30 days').check();
   await owner.getByRole('button', { name: /^Create account/ }).click();
   await expect(owner.getByRole('heading', { name: 'A clearer picture.' })).toBeVisible();
   await owner.locator('.mobile-nav').getByRole('link', { name: 'Settings' }).click();
