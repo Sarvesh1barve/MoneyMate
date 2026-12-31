@@ -155,15 +155,8 @@ test('two users, private money, shared trip, revocation, real server interruptio
   await expect(b.getByText('Offline chai', { exact: true })).toHaveCount(1);
   await a.reload();
   await expect(a.getByRole('heading', { name: 'Goa weekend', exact: true })).toBeVisible();
-  await expect(a.locator('.status')).toContainText('Offline workspace');
-  await a.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await a.getByLabel('Email', { exact: true }).fill(alice);
-  await a.getByLabel('Password', { exact: true }).fill(password);
-  await a
-    .locator('.auth-card form')
-    .getByRole('button', { name: /Sign in/ })
-    .click();
-  await synced(a);
+  // Automatic device sign-in should recover without a password prompt after the restart.
+  await expect(a.locator('.status')).toHaveText('Synced', { timeout: 30000 });
   await a.getByRole('tab', { name: 'Overview', exact: true }).click();
   await expect(a.locator('.settlement-suggestion')).toContainText('₹40.00');
   await a.getByRole('button', { name: 'Record as Pending', exact: true }).click();
@@ -202,6 +195,25 @@ test('two users, private money, shared trip, revocation, real server interruptio
   await expect(a.getByRole('heading', { name: 'A clearer picture.' })).toBeVisible();
   await expect(a.getByText('Alice private lunch', { exact: true })).toBeVisible();
   await contextA.setOffline(false);
+  for (const width of [320, 375, 430, 768, 1280]) {
+    await a.setViewportSize({ width, height: 830 });
+    for (const path of [
+      'home',
+      'transactions',
+      'accounts',
+      'budgets',
+      'trips',
+      'insights',
+      'settings',
+    ]) {
+      await a.goto('./#/' + path);
+      await a.waitForTimeout(150);
+      expect(
+        await a.evaluate(() => document.documentElement.scrollWidth),
+        path + ' width ' + width,
+      ).toBeLessThanOrEqual(width + 1);
+    }
+  }
   expect(errors).toEqual([]);
   await contextA.close();
   await contextB.close();

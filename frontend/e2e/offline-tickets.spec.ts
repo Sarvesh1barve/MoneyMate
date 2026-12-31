@@ -81,7 +81,11 @@ test('saved PDF and image open after a fully offline reload; sync deletion and l
     'base64',
   );
   for (const [id, name, data] of [
-    [pdfId, 'journey.pdf', ticketPdf()],
+    [
+      pdfId,
+      'GoaTrainTicketForTheEntireFamily_WithAdditionalGuests_RoundTrip_ConfirmedSeatsCoachDetailsAndBoardingInformation.pdf',
+      ticketPdf(),
+    ],
     [imageId, 'hotel.png', png],
   ] as const)
     expect(
@@ -106,10 +110,34 @@ test('saved PDF and image open after a fully offline reload; sync deletion and l
   await page.getByRole('button', { name: 'Ticket files', exact: true }).click();
   const row = (name: string) =>
     page.locator('.ticket-panel .transaction-row').filter({ hasText: name });
-  await row('journey.pdf').getByRole('button', { name: 'Preview', exact: true }).click();
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const fullName = page
+      .locator('.full-filename')
+      .filter({ hasText: 'BoardingInformation.pdf' })
+      .first();
+    await expect(fullName).toBeVisible();
+    expect(
+      await fullName.evaluate(
+        (el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
+      ),
+    ).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width + 1,
+    );
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await row(
+    'GoaTrainTicketForTheEntireFamily_WithAdditionalGuests_RoundTrip_ConfirmedSeatsCoachDetailsAndBoardingInformation.pdf',
+  )
+    .getByRole('button', { name: 'Preview', exact: true })
+    .click();
   await expect(page.locator('mm-ticket-viewer canvas')).toBeVisible({ timeout: 30000 });
   await page.keyboard.press('Escape');
-  for (const name of ['journey.pdf', 'hotel.png']) {
+  for (const name of [
+    'GoaTrainTicketForTheEntireFamily_WithAdditionalGuests_RoundTrip_ConfirmedSeatsCoachDetailsAndBoardingInformation.pdf',
+    'hotel.png',
+  ]) {
     await row(name).getByRole('button', { name: 'Save offline', exact: true }).click();
     await expect(row(name)).toContainText('Saved offline');
   }
@@ -121,8 +149,15 @@ test('saved PDF and image open after a fully offline reload; sync deletion and l
   await page.reload();
   await page.getByRole('tab', { name: 'Planning', exact: true }).click();
   await page.getByRole('button', { name: 'Ticket files', exact: true }).click();
-  await row('journey.pdf').getByRole('button', { name: 'Open offline', exact: true }).click();
-  const viewer = page.getByRole('dialog', { name: 'journey.pdf', exact: true });
+  await row(
+    'GoaTrainTicketForTheEntireFamily_WithAdditionalGuests_RoundTrip_ConfirmedSeatsCoachDetailsAndBoardingInformation.pdf',
+  )
+    .getByRole('button', { name: 'Open offline', exact: true })
+    .click();
+  const viewer = page.getByRole('dialog', {
+    name: 'GoaTrainTicketForTheEntireFamily_WithAdditionalGuests_RoundTrip_ConfirmedSeatsCoachDetailsAndBoardingInformation.pdf',
+    exact: true,
+  });
   await expect(viewer.getByText('Page 1 of 2', { exact: true })).toBeVisible({ timeout: 30000 });
   await expect(viewer.locator('canvas')).toBeVisible();
   await viewer.getByText('Page text', { exact: true }).click();
@@ -142,7 +177,11 @@ test('saved PDF and image open after a fully offline reload; sync deletion and l
   await page.getByRole('button', { name: 'Sync now', exact: true }).click();
   await expect(page.locator('.status')).toHaveText('Synced', { timeout: 30000 });
   await page.getByRole('button', { name: 'Ticket files', exact: true }).click();
-  await expect(row('journey.pdf')).toHaveCount(0);
+  await expect(
+    row(
+      'GoaTrainTicketForTheEntireFamily_WithAdditionalGuests_RoundTrip_ConfirmedSeatsCoachDetailsAndBoardingInformation.pdf',
+    ),
+  ).toHaveCount(0);
   await expect(row('hotel.png')).toContainText('Saved offline');
   page.on('dialog', (dialog) => dialog.accept());
   await page.goto('./#/settings');
