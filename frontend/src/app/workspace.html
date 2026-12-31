@@ -237,7 +237,7 @@
         </div>
       </section>
     }
-    @if (s.user() && !authOpen && page() !== 'reset') {
+    @if (s.ready() && s.user() && !authOpen && page() !== 'reset') {
       @if (!s.authenticated() || s.state() === 'Server unavailable') {
         <div class="offline-banner">
           ⌂
@@ -849,32 +849,14 @@
                         · waiting to sync
                       }
                     </small>
-                    <details>
-                      <summary>Who owes what for this expense?</summary>
-                      <p class="muted">
-                        {{ label(e.body['payerId']) }} paid
-                        {{ amount(e.body['amount'], tripCurrency()) }} upfront. Each person's share:
-                      </p>
-                      @for (p of e.body['allocations']; track p.participantId) {
-                        <div class="split-detail">
-                          {{ label(p.participantId) }}
-                          <strong
-                            >{{ amount(p.amount, tripCurrency())
-                            }}{{
-                              p.participantId === e.body['payerId']
-                                ? ' · own share'
-                                : ' · owes ' + label(e.body['payerId'])
-                            }}</strong
-                          >
-                        </div>
-                      }
-                    </details>
                   </div>
                   <strong>{{ amount(e.body['amount'], tripCurrency()) }}</strong>
                   <div class="row-actions">
                     <button class="small" (click)="open('expense', e)">Edit</button
                     ><button class="small danger-text" (click)="remove(e)">Delete</button>
                   </div>
+                  <mm-expense-shares [expense]="e.body" [tripId]="trip.id"
+                    [ownerId]="defaultHolder()" [names]="participantNames()" />
                 </div>
               } @empty {
                 <div class="empty">

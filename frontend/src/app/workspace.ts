@@ -1,10 +1,11 @@
+import { ExpenseShares } from './expense-shares';
 import { Choice } from './choice';
 import { Component, ElementRef, ViewChild, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink, RouterLinkActive } from '@angular/router';
 import { Store } from './store';
-import { Body, Entry, Kind, Pending, Transfer } from './models';
+import { Body, Entry, Kind, Part, Pending, Transfer } from './models';
 import { fundLedger, target, revisedSplit } from './trip-fund';
 import * as finance from './finance';
 import { invitationLink, invitationToken } from './invitations';
@@ -13,7 +14,15 @@ import { TripPlanner } from './trip-planner';
 
 @Component({
   selector: 'mm-workspace',
-  imports: [Choice, CommonModule, FormsModule, RouterLink, RouterLinkActive, TripPlanner],
+  imports: [
+    ExpenseShares,
+    Choice,
+    CommonModule,
+    FormsModule,
+    RouterLink,
+    RouterLinkActive,
+    TripPlanner,
+  ],
   templateUrl: './workspace.html',
 })
 export class Workspace {
@@ -193,6 +202,9 @@ export class Workspace {
   tripRows(kind: string) {
     return this.rows(kind).filter((e) => e.tripId === this.trip()?.id);
   }
+  readonly participantNames = computed(
+    () => new Map(this.tripRows('participant').map((p) => [p.id, String(p.body['name'])])),
+  );
   activeTripParticipants() {
     return this.tripRows('participant').filter((p) => p.body['active'] !== false);
   }
@@ -675,6 +687,13 @@ export class Workspace {
         b['parts'] = this.expenseParticipants()
           .filter((p) => this.selectedParts[p.id])
           .map((p) => ({
+            headcount:
+              b['method'] === 'GROUP'
+                ? (sizes.get(p.id) ?? 1 + (p.body['guests'] || 0))
+                : (previous?.['parts']?.find((part: Part) => part.participantId === p.id)
+                    ?.headcount ??
+                  sizes.get(p.id) ??
+                  1 + (p.body['guests'] || 0)),
             participantId: p.id,
             value:
               b['method'] === 'GROUP'

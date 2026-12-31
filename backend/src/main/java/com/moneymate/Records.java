@@ -566,6 +566,23 @@ public class Records {
                     && ("GROUP".equals(old.body.path("method").asText()) ? prior.path("value").asLong() : 1) == value) saved = true;
             ApiError.require(saved || value == size, "Group size changed. Review the split.");
           }
+          // A custom weight is a percentage, amount or number of shares, never a headcount.
+          long headcount = 1L + participant.body.path("guests").asInt();
+          if (old != null && !"GROUP".equals(b.path("method").asText())) {
+            for (JsonNode prior : old.body.path("parts")) {
+              if (!id.toString().equals(prior.path("participantId").asText())) continue;
+              long previous = switch (old.body.path("method").asText()) {
+                case "GROUP" -> prior.path("value").asLong();
+                case "EQUAL", "SELECTED" -> 1L;
+                default -> prior.path("headcount").asLong(0);
+              };
+              if (part.path("headcount").asLong() != headcount) headcount = previous;
+            }
+          }
+          ObjectNode savedPart = (ObjectNode) part;
+          if ("GROUP".equals(b.path("method").asText())) headcount = value;
+          if (headcount > 0) savedPart.put("headcount", headcount);
+          else savedPart.remove("headcount");
           parts.add(new Money.Part(id, value));
         }
         b.set("allocations", json.valueToTree(Money.split(amount, "GROUP".equals(b.path("method").asText()) ? "SHARES" : text(b, "method", 12), parts)));

@@ -738,12 +738,12 @@ main {
 .settlement-suggestion button {
   margin-top: 8px;
 }
-.split-detail {
-  font-size: 11px;
-  display: flex;
-  justify-content: space-between;
-  padding: 5px 0;
+.trip-expense-list .transaction-row:has(mm-expense-shares) {
+  flex-wrap: wrap;
+  row-gap: 0.25rem;
 }
+.trip-expense-list mm-expense-shares {flex: 0 0 100%; width:100%}
+
 .join-card {
   padding: 18px 24px;
 }

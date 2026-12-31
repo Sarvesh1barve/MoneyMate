@@ -241,6 +241,12 @@ GitHub Pages deployment, the persistent PostgreSQL 17.11 database, and the ngrok
 ## Shared trip funds and groups
 
 In Participants, edit a person to add guests. Equal splits count the person plus their guests. Manual percentages, amounts and shares apply to the whole group. Existing splits keep their original weights.
+
+Open **Trips → Expenses → Who owes what for this expense?** to check each coordinator’s total.
+For equal splits, open **Individual shares** to see the coordinator and each numbered guest.
+The recorded group total is divided into minor units, with spare units going to the coordinator
+then guests in order. Only the coordinator settles the combined amount. Custom amounts,
+percentages and shares describe the whole group. Earlier custom entries may lack a saved headcount.
 In Expenses, open Trip fund. The owner can fill a per-person amount and adjust each group total before recording actual receipts. Each receipt syncs separately as a confirmed transfer to the fund. Choose Trip fund under Paid by for fund purchases. Review refunds and top-ups in Settlements. The owner can cancel a mistaken receipt. A negative cash balance represents a shortfall.
 
 

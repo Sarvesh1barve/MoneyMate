@@ -501,6 +501,7 @@ class IntegrationTest {
         "amount", 700, "payerId", t[0], "holderId", t[1], "method", "GROUP", "parts",
         List.of(body("participantId", t[1], "value", 6), body("participantId", t[2], "value", 1)));
     var result = postJson("/sync", op("expense", UUID.randomUUID(), t[0], 0, dinner), b, 200);
+    assertEquals(6, result.path("body").path("parts").get(0).path("headcount").asInt());
     assertTrue(result.path("body").path("allocations").findValues("amount").stream().anyMatch(n -> n.asLong() == 600));
     var tripBody = (ObjectNode) records.find(t[0]).body().deepCopy();
     tripBody.put("fundRate", 100);

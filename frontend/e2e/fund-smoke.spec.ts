@@ -57,6 +57,17 @@ test('remember the owner, collect group contributions and spend from the fund', 
   await owner.reload();
   await owner.getByRole('tab', { name: 'Expenses' }).click();
   await expect(owner.locator('summary').filter({ hasText: 'Trip fund' })).toContainText('350');
+  const dinner = owner.locator('mm-expense-shares').first();
+  await dinner.locator('summary').first().click();
+  await expect(dinner).toContainText('Rani +5');
+  const rani = dinner.locator('.allocation').filter({ hasText: 'Rani +5' });
+  await expect(rani).toContainText('300.00');
+  await expect(rani).toContainText('50.00 each');
+  await expect(rani).toContainText('Covered by trip fund');
+  await rani.locator('summary').click();
+  await expect(rani.locator('.person')).toHaveCount(6);
+  await expect(rani.locator('.person').last()).toContainText('Guest 5');
+  await expect(rani.locator('.person').last()).toContainText('50.00');
   await owner.getByRole('tab', { name: 'Participants' }).click();
   await owner
     .locator('.transaction-row')

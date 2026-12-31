@@ -51,6 +51,7 @@ export function revisedSplit(
   }
   if (!parts.some((p) => p.participantId === id)) parts.push({ participantId: id, value: 0 });
   for (const part of parts) {
+    if (part.participantId === id) part.headcount = size;
     if (equal) {
       if (part.participantId === id) part.value = size;
     } else {

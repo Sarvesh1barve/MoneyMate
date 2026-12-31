@@ -72,6 +72,7 @@ export interface SavedTicket {
   savedAt: string;
 }
 export interface Part {
+  headcount?: number;
   participantId: string;
   value: number;
 }

@@ -1,4 +1,4 @@
-import { Entry } from './models';
+import { Entry, Body, Allocation, Part } from './models';
 
 export type TripExpenseSort =
   | 'added-newest'
@@ -58,4 +58,32 @@ export function visibleTripExpenses(expenses: Entry[], view: TripExpenseView): E
       // Stable results when two records share a timestamp/date/amount.
       return result || addedAt(b).localeCompare(addedAt(a)) || a.id.localeCompare(b.id);
     });
+}
+
+// Allocations are the amounts already posted to each coordinator's balance.
+// Divide inside each recorded total, never re-split an old bill using today's roster.
+export function expenseGroups(body: Body) {
+  const parts = new Map<string, Part>(
+    (body['parts'] || []).map((part: Part) => [part.participantId, part]),
+  );
+  const method = body['method'];
+  const equal = ['GROUP', 'EQUAL', 'SELECTED'].includes(method);
+  return (body['allocations'] as Allocation[]).map(({ participantId, amount }) => {
+    const part = parts.get(participantId);
+    const count = method === 'GROUP' ? part?.value : equal ? 1 : part?.headcount;
+    const size = count && Number.isInteger(count) && count > 0 && count <= 100 ? count : null;
+    const people: number[] = [];
+    if (equal && size) {
+      const base = Math.floor(amount / size);
+      const extra = amount % size;
+      for (let i = 0; i < size; i++) people.push(base + Number(i < extra));
+    }
+    return {
+      participantId,
+      amount,
+      size,
+      people,
+      uniform: people.length > 0 && people[0] === people[people.length - 1],
+    };
+  });
 }
