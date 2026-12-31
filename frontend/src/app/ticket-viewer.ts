@@ -19,7 +19,7 @@ import { TicketFile } from './models';
         <h2 id="ticket-viewer-title">{{ ticket().file.name }}</h2>
         <button (click)="closed.emit()" aria-label="Close ticket">Close</button>
       </div>
-      <p class="muted">Saved on this device · available without internet</p>
+      <p class="muted">Ticket preview · PDF and image files</p>
       @if (error()) {
         <p class="error" role="alert">{{ error() }}</p>
       }
@@ -33,7 +33,7 @@ import { TicketFile } from './models';
         </div>
       }
       @if (busy()) {
-        <p role="status">Opening saved ticket…</p>
+        <p role="status">Opening preview…</p>
       }
       <div class="ticket-surface">
         <canvas #canvas [hidden]="!pdf || !!error()" aria-label="Ticket PDF page"></canvas>
@@ -47,7 +47,7 @@ import { TicketFile } from './models';
           <p class="page-text">{{ pageText() }}</p>
         </details>
       }
-      <p><button (click)="download()">Download saved copy</button></p>
+      <p><button (click)="download()">Download</button></p>
     </dialog>
   `,
   styles: [
@@ -131,7 +131,7 @@ export class TicketViewer implements AfterViewInit, OnDestroy {
     } catch {
       if (!this.destroyed)
         this.error.set(
-          'This PDF could not be previewed. Password-protected or damaged PDFs may need another reader. Download the saved copy to open it there.',
+          'This PDF could not be previewed. Password-protected or damaged PDFs may need another reader. Download the file to open it there.',
         );
     } finally {
       this.busy.set(false);

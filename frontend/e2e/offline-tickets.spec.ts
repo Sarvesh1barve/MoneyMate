@@ -106,6 +106,9 @@ test('saved PDF and image open after a fully offline reload; sync deletion and l
   await page.getByRole('button', { name: 'Ticket files', exact: true }).click();
   const row = (name: string) =>
     page.locator('.ticket-panel .transaction-row').filter({ hasText: name });
+  await row('journey.pdf').getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(page.locator('mm-ticket-viewer canvas')).toBeVisible({ timeout: 30000 });
+  await page.keyboard.press('Escape');
   for (const name of ['journey.pdf', 'hotel.png']) {
     await row(name).getByRole('button', { name: 'Save offline', exact: true }).click();
     await expect(row(name)).toContainText('Saved offline');

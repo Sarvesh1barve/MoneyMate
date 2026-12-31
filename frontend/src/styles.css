@@ -1585,3 +1585,44 @@ footer {
     scroll-behavior: auto !important;
   }
 }
+
+.fund-line {display:grid;gap:.45rem;padding-block:.85rem;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.fund-line label,.form-grid > *, .row-main, .card, fieldset, .filters > *, form, details {min-width:0}
+.fund-line small, .row-main small, dialog small {overflow-wrap:anywhere;white-space:normal}
+details.card > summary {font-weight:700;cursor:pointer;overflow-wrap:anywhere}
+dialog {max-width:calc(100vw - 1rem);max-height:92dvh;overscroll-behavior:contain}
+.row-actions {flex-wrap:wrap}
+@media(max-width:600px){
+  input:not([type=checkbox]), select, textarea,.filters select,.filters input {font-size:16px;max-width:100%}
+  .form-grid {grid-template-columns:minmax(0,1fr)}
+  .row-main > strong,.row-main > small {white-space:normal;overflow-wrap:anywhere;max-width:100%}
+  .card h2,.card h3,.trip-header h1,.transaction-row strong {overflow-wrap:anywhere}
+  button {white-space:normal}
+}
+
+select {
+  appearance:none;
+  padding-right:2rem;
+  background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+  background-position:calc(100% - 17px) 52%,calc(100% - 12px) 52%;
+  background-size:5px 5px;
+  background-repeat:no-repeat;
+  cursor:pointer;
+  text-overflow:ellipsis;
+}
+dialog.choice-panel {
+  position:fixed;inset:auto 0 0;margin:0 auto;width:100%;max-width:100%;
+  background:var(--surface);color:var(--ink);border:1px solid var(--line);
+  padding:.65rem;box-shadow:0 12px 44px #10282035;border-radius:18px;
+  max-height: min(72dvh,30rem);overflow:auto;
+  padding-bottom:max(.65rem,env(safe-area-inset-bottom));
+}
+dialog.choice-panel[open] {display:flex;flex-direction:column;gap:.45rem}
+.choice-panel::backdrop {background:rgb(10 33 26 / .2)}
+.choice-panel header {display:flex;align-items:center;justify-content:space-between;gap:.5rem;overflow-wrap:anywhere}
+.choice-panel header button {font-size:.85rem}
+.choice-list {overflow:auto;overscroll-behavior:contain}
+.choice-list button {display:block;width:100%;min-height:44px;text-align:left;background:transparent;color:inherit;border:0;border-radius:10px;overflow-wrap:anywhere;padding:.65rem .85rem}
+.choice-list button[hidden]{display:none}
+.choice-list button:hover,.choice-list button:focus-visible,.choice-list button[aria-pressed=true]{background:var(--soft);color:var(--accent)}
+.choice-list button[aria-pressed=true]::before{content:'✓  ';font-weight:700}

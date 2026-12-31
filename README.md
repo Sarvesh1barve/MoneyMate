@@ -242,3 +242,25 @@ GitHub Pages deployment, the persistent PostgreSQL 17.11 database, and the ngrok
 
 In Participants, edit a person to add guests. Equal splits count the person plus their guests. Manual percentages, amounts and shares apply to the whole group. Existing splits keep their original weights.
 In Expenses, open Trip fund. The owner can fill a per-person amount and adjust each group total before recording actual receipts. Each receipt syncs separately as a confirmed transfer to the fund. Choose Trip fund under Paid by for fund purchases. Review refunds and top-ups in Settlements. The owner can cancel a mistaken receipt. A negative cash balance represents a shortfall.
+
+
+## Change a trip after collecting money
+
+Open Expenses → Trip fund. The owner can save a rate per person and optional fixed group targets.
+A coordinator plus four guests counts as five. At ₹100 each, that group has a ₹500 target.
+If ₹300 was already collected, Fill for everyone suggests the remaining ₹200. Enter only new cash
+actually received and choose the person holding it. A fixed target stays fixed until cleared.
+Past receipts cannot tell us the original rate, so set a rate for trips created before this update.
+
+Record a handover to move cash between holders. On an expense choose Trip fund and the holder
+who paid. Handovers change custody only. A negative holder balance means a top-up or correction is needed.
+The trip owner is the default holder for old fund payments without holder details.
+
+Use Add person or Edit person in Participants to include someone in earlier expenses. Future only
+is the default. Choose all or tick individual expenses and review the before/after totals.
+Adjust exact amounts, percentages or shares explicitly. Confirmed payments still count.
+Changes are queued together on the device and synchronized as individually versioned operations.
+Check sync status for conflicts before settling.
+
+Preview a PDF, PNG or JPEG directly from Ticket files. Save offline before travel to reopen it
+without a connection. File details show the full uploaded name including its extension.

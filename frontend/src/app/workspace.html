@@ -703,8 +703,11 @@
                     <div class="row-main">
                       <strong>{{ label(b.id) }}</strong
                       ><small
-                        >Paid {{ amount(b.paid, tripCurrency()) }} · Share
-                        {{ amount(b.owed, tripCurrency()) }}</small
+                        >@if (b.id === trip.id) {
+                          Available {{ amount(fundCash(),tripCurrency()) }}
+                        } @else {
+                        Paid {{ amount(b.paid, tripCurrency()) }} · Share
+                        {{ amount(b.owed, tripCurrency()) }} }</small
                       >
                     </div>
                     <strong [class.positive]="b.net >= 0" [class.expense-color]="b.net < 0">{{
@@ -741,18 +744,51 @@
             </div>
           }
           @if (tripTab() === 'expenses') {
-            <details class="card">
+            <details class="card" (toggle)="$any($event.target).open && configureFund()">
               <summary>Trip fund · {{ amount(fundCash(), tripCurrency()) }} available</summary>
               <p>Contributions minus fund payments and refunds. A negative balance needs a top-up.</p>
               @if (owner()) {
                 <label>Amount per person<input inputmode="decimal" [(ngModel)]="perPerson" /></label>
-                <button class="small" (click)="fillFund()">Fill for everyone</button>
-                <p>Adjust group totals below. Leave unpaid rows blank.</p>
-                @for (p of activeTripParticipants(); track p.id) {
-                  <label>{{ groupName(p) }}<input inputmode="decimal" [disabled]="saving()" [(ngModel)]="deposits[p.id]" /></label>
-                }
+                <div class="row-actions">
+                  <button class="small" (click)="savePlan()">Save targets</button>
+                  <button class="small" (click)="fillFund()">Fill for everyone</button>
+                </div>
+                <p>Blank targets follow the rate per person. Fill uses only the outstanding amount. Record actual receipts below.</p>
+                <label>Money held by<select [(ngModel)]="collector">
+                  @for (p of tripRows('participant'); track p.id) {
+                    <option [value]="p.id">{{ groupName(p) }}</option>
+                  }
+                </select></label>
+              }
+              @for (p of tripRows('participant'); track p.id) {
+                <article class="fund-line">
+                  <strong>{{ groupName(p) }} · Holding {{ amount(held(p.id),tripCurrency()) }}</strong>
+                  <small>Target {{ amount(expected(p),tripCurrency()) }} · Net received {{ amount(received(p.id),tripCurrency()) }}</small>
+                  @let due = expected(p)-received(p.id);
+                  <small>{{ due < 0 ? 'Above target' : 'To collect' }} {{ amount(due < 0 ? -due : due,tripCurrency()) }}</small>
+                  @if (owner() && p.body['active'] !== false) {
+                    <div class="form-grid">
+                      <label>Custom target<input inputmode="decimal" placeholder="Use rate" [(ngModel)]="customTargets[p.id]" /></label>
+                      <label>{{ groupName(p) }}<input inputmode="decimal" placeholder="Received now" [disabled]="saving()" [(ngModel)]="deposits[p.id]" /></label>
+                    </div>
+                  }
+                </article>
+              }
+              @if (owner()) {
                 <button class="primary" [disabled]="saving()" (click)="collectFund()">Record money received</button>
-              } @else { <p>The trip owner records contributions.</p> }
+                <h3>Hand over cash from {{ label(collector || defaultHolder()) }}</h3>
+                <label>Transfer to<select [(ngModel)]="destination">
+                  <option value="">Choose a holder</option>
+                  @for (p of activeTripParticipants(); track p.id) {
+                    <option [value]="p.id">{{ groupName(p) }}</option>
+                  }
+                </select></label>
+                <label>Cash handed over<input inputmode="decimal" [(ngModel)]="moveAmount" /></label>
+                <button class="small" (click)="moveCash()">Record handover</button>
+              }
+              @for (move of trip.body['moves'] || []; track $index) {
+                <p>{{ move.date }} · {{ label(move.from) }} → {{ label(move.to) }} · {{ amount(move.amount,tripCurrency()) }}</p>
+              }
               <p>View contributions and refunds in Settlements.</p>
             </details>
             <section class="card trip-expense-list">
@@ -765,6 +801,7 @@
                 <label
                   >Paid by<select [(ngModel)]="tripExpensePayer">
                     <option value="">Everyone</option>
+                    <option [value]="trip.id">Trip fund</option>
                     @for (p of tripRows('participant'); track p.id) {
                       <option [value]="p.id">{{ p.body['name'] }}{{ p.body['active'] === false ? ' (removed)' : '' }}</option>
                     }
@@ -800,7 +837,7 @@
                   <div class="row-main">
                     <strong>{{ e.body['description'] }}</strong
                     ><small
-                      >Expense date {{ e.body['date'] }} · Paid by {{ label(e.body['payerId']) }} ·
+                      >Expense date {{ e.body['date'] }} · Paid by {{ label(e.body['payerId']) }} @if(e.body['payerId']===trip.id){ via {{ label(e.body['holderId'] || defaultHolder()) }} } ·
                       {{ splitDescription(e.body['method']) }}
                       @if (pending(e.id)) {
                         · Pending
@@ -1395,7 +1432,48 @@
     }
     @if (kind === 'participant') {
       <label>Additional guests (0–99)<input type="number" min="0" max="99" name="guests" placeholder="0" [(ngModel)]="draft['guests']" /></label>
+      @if (trip()!.body['fundRate'] || trip()!.body['targets']?.[reviewId] != null) {
+        <p>Contribution target · {{ amount(trip()!.body['targets']?.[reviewId] ?? ((draft['guests'] || 0) + 1) * trip()!.body['fundRate'],tripCurrency()) }}
+          · Received {{ amount(received(reviewId),tripCurrency()) }}
+          @if (trip()!.body['targets']?.[reviewId] != null) { · Custom total, editable in Trip fund }
+        </p>
+      }
       <small>{{ 1 + (draft['guests'] || 0) }} people for future equal splits. This person handles the combined balance.</small>
+      @if (historyRows().length) {
+        <label>Include in expenses<select name="scope" [(ngModel)]="scope">
+          <option value="future">Future expenses only</option>
+          <option value="all">All previous expenses</option>
+          <option value="pick">Choose previous expenses</option>
+        </select></label>
+        @if (scope !== 'future') {
+          @let preview = review();
+          <p>Review previous and revised shares. Recorded payments still count.</p>
+          @for (e of historyRows(); track e.id) {
+            <section class="fund-line">
+              <label class="checkbox-label">
+                @if (scope === 'pick') {
+                  <input type="checkbox" [name]="'include-'+e.id" [(ngModel)]="reviewSelected[e.id]" />
+                }
+                {{ e.body['date'] }} · {{ e.body['description'] }} · {{ amount(e.body['amount'],tripCurrency()) }}
+              </label>
+              @if (included(e)) {
+                @if (manual(e)) {
+                  <small>{{ splitDescription(e.body['method']) }} · adjust the group values</small>
+                  @for (id of reviewPeople(e); track id) {
+                    <label>{{ id === reviewId ? draft['name'] || 'New person' : label(id) }}
+                      <input inputmode="decimal" [name]="e.id+id" [ngModel]="adjustments[e.id]?.[id] ?? initialPart(e,id)" (ngModelChange)="updatePart(e,id,$event)" />
+                    </label>
+                  }
+                }
+                <small>{{ preview.labels[e.id] }}</small>
+              }
+            </section>
+          }
+          <strong>Balance changes</strong>
+          @for (line of preview.summary; track $index) { <p>{{ line }}</p> }
+          @if (preview.error) { <small role="alert">{{ preview.error }}</small> }
+        }
+      }
       <p class="muted">
         This person does not need an account or phone. Include them when splitting expenses. Only an invitation can give an account trip access.
       </p>
@@ -1419,6 +1497,13 @@
           </select></label
         >
       </div>
+      @if (draft['payerId'] === trip()!.id) {
+        <label>Paid from the fund by<select name="holder" required [(ngModel)]="draft['holderId']">
+          @for (p of expenseParticipants(); track p.id) {
+            <option [value]="p.id">{{ groupName(p) }} · {{ amount(held(p.id),tripCurrency()) }} held</option>
+          }
+        </select></label>
+      }
       <fieldset>
         <legend>{{ selectedCount() }} of {{ expenseParticipants().length }} selected</legend>
         <button type="button" class="small" (click)="selectAllPeople(true)">Select all</button>

@@ -133,47 +133,57 @@ export class Cache {
     await tx.done;
   }
   async save(user: User, entry: Entry) {
+    return this.saveBatch(user, [entry]);
+  }
+  async saveBatch(user: User, entries: Entry[]) {
     const db = await this.db,
       tx = db.transaction(['records', 'outbox', 'meta', 'tickets', 'ticketBytes'], 'readwrite');
-    const previous = await tx.objectStore('records').get([user.id, entry.id]);
-    const baseVersion = previous?.entry.version || 0;
-    const operation: Operation = {
-      operationId: crypto.randomUUID(),
-      id: entry.id,
-      kind: entry.kind,
-      tripId: entry.tripId,
-      baseVersion,
-      deleted: entry.deleted,
-      body: entry.body,
-    };
-    const sequence = ((await tx.objectStore('meta').get('sequence')) || 0) + 1;
-    await tx.objectStore('meta').put(sequence, 'sequence');
-    const local = { ...entry, version: baseVersion + 1 };
-    await tx.objectStore('records').put({ userId: user.id, id: entry.id, entry: local });
-    if (entry.deleted && ['trip', 'plan'].includes(entry.kind))
-      for (const saved of await tx.objectStore('tickets').index('user').getAll(user.id))
-        if (saved.file.planId === entry.id || saved.file.tripId === entry.id) {
-          await tx.objectStore('tickets').delete([user.id, saved.id]);
-          await tx.objectStore('ticketBytes').delete([user.id, saved.id]);
-        }
-    await tx
-      .objectStore('outbox')
-      .put({ userId: user.id, operationId: operation.operationId, operation, sequence });
-    if (entry.kind === 'trip' && !previous) {
-      const participant: Entry = {
-        id: entry.body['ownerParticipantId'],
-        kind: 'participant',
-        ownerId: user.id,
-        tripId: entry.id,
-        version: 1,
-        deleted: false,
-        body: { name: entry.body['ownerName'] },
-        createdAt: entry.createdAt,
-        updatedAt: entry.updatedAt,
+    for (const entry of entries) {
+      const previous = await tx.objectStore('records').get([user.id, entry.id]);
+      if (entries.length > 1 && entry.version !== (previous?.entry.version || 0)) {
+        tx.abort();
+        await tx.done.catch(() => {});
+        throw Error('Records changed. Reopen the form and review the split.');
+      }
+      const baseVersion = previous?.entry.version || 0;
+      const operation: Operation = {
+        operationId: crypto.randomUUID(),
+        id: entry.id,
+        kind: entry.kind,
+        tripId: entry.tripId,
+        baseVersion,
+        deleted: entry.deleted,
+        body: entry.body,
       };
+      const sequence = ((await tx.objectStore('meta').get('sequence')) || 0) + 1;
+      await tx.objectStore('meta').put(sequence, 'sequence');
+      const local = { ...entry, version: baseVersion + 1 };
+      await tx.objectStore('records').put({ userId: user.id, id: entry.id, entry: local });
+      if (entry.deleted && ['trip', 'plan'].includes(entry.kind))
+        for (const saved of await tx.objectStore('tickets').index('user').getAll(user.id))
+          if (saved.file.planId === entry.id || saved.file.tripId === entry.id) {
+            await tx.objectStore('tickets').delete([user.id, saved.id]);
+            await tx.objectStore('ticketBytes').delete([user.id, saved.id]);
+          }
       await tx
-        .objectStore('records')
-        .put({ userId: user.id, id: participant.id, entry: participant });
+        .objectStore('outbox')
+        .put({ userId: user.id, operationId: operation.operationId, operation, sequence });
+      if (entry.kind === 'trip' && !previous) {
+        const participant: Entry = {
+          id: entry.body['ownerParticipantId'],
+          kind: 'participant',
+          ownerId: user.id,
+          tripId: entry.id,
+          version: 1,
+          deleted: false,
+          body: { name: entry.body['ownerName'] },
+          createdAt: entry.createdAt,
+          updatedAt: entry.updatedAt,
+        };
+        await tx
+          .objectStore('records')
+          .put({ userId: user.id, id: participant.id, entry: participant });
+      }
     }
     await tx.done;
   }

@@ -199,6 +199,16 @@ export class Store {
     await this.load();
   }
   private async finishLogin(session: any, remember: boolean) {
+    // Publish the workspace after device enrollment so a quick reload can restore it.
+    this.ready.set(false);
+    try {
+      await this.enrollSession(session, remember);
+    } finally {
+      this.ready.set(true);
+    }
+    await this.sync();
+  }
+  private async enrollSession(session: any, remember: boolean) {
     this.authEpoch++;
     const oldDevice = await this.deviceSignIn.read();
     await this.deviceSignIn.forget();
@@ -223,7 +233,6 @@ export class Store {
         );
       }
     }
-    await this.sync();
   }
   async restoreSession(): Promise<boolean> {
     if (this.renewal) return this.renewal;
@@ -405,6 +414,39 @@ export class Store {
     this.state.set('Pending changes');
     if (startSync) void this.sync();
     return entry;
+  }
+  async saveReceipts(trip: Entry, plan: Body | null, receipts: Body[]) {
+    const user = this.user();
+    if (!user) throw Error('Sign in before recording money.');
+    const timestamp = new Date().toISOString();
+    const entries: Entry[] = receipts.map((body) => ({
+      id: crypto.randomUUID(),
+      kind: 'settlement',
+      tripId: trip.id,
+      ownerId: user.id,
+      version: 0,
+      deleted: false,
+      body,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    }));
+    if (plan) entries.unshift({ ...trip, body: plan });
+    await this.persistGroup(entries);
+  }
+  async saveReview(person: Entry, expenses: Entry[]) {
+    await this.persistGroup([person, ...expenses]);
+  }
+  private async persistGroup(rows: Entry[]) {
+    const user = this.user();
+    if (!user) throw Error('Sign in again.');
+
+    for (const row of rows) {
+      validate(row.kind, row.body);
+      row.updatedAt = new Date().toISOString();
+    }
+    await this.cache.saveBatch(user, rows);
+    await this.load();
+    void this.sync();
   }
   async remove(entry: Entry) {
     const user = this.user();

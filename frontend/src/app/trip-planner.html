@@ -149,13 +149,14 @@
     @for (file of files(); track file.id) {
       <div class="transaction-row">
         <div class="row-main">
-          <strong>{{ file.name }}</strong
+          <strong class="full-filename" dir="auto">{{ file.name }}</strong
           ><small
             >{{ (file.size / 1024).toFixed(1) }} KiB ·
             {{ saved(file) ? 'Saved offline' : 'Online only' }}</small
           >
         </div>
         <div class="row-actions">
+          <button class="primary" (click)="download(file,true)" [disabled]="fileBusy()">Preview</button>
           @if (saved(file)) {
             <button (click)="openOffline(file)">Open offline</button>
             <button (click)="removeOffline(file)">Remove offline copy</button>
@@ -173,7 +174,7 @@
         <p>No ticket files in the latest synced list.</p>
       }
     }
-    <label
+    <label class="file-control"
       >Choose ticket file<input
         #fileInput
         type="file"
@@ -181,6 +182,7 @@
         (change)="chooseFile($event)"
         [disabled]="fileBusy()"
     /></label>
+    @if (selectedFile) { <p class="full-filename" dir="auto">{{ selectedFile.name }}</p> }
     <button
       class="primary"
       (click)="upload()"

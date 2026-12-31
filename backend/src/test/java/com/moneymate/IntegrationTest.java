@@ -498,10 +498,23 @@ class IntegrationTest {
     postJson("/sync", payment, a, 200);
     postJson("/sync", op("participant", t[1], t[0], 1, body("name", "Alice", "guests", 5)), a, 200);
     var dinner = body("description", "Dinner", "date", "2026-10-01", "currency", "INR",
-        "amount", 700, "payerId", t[0], "method", "GROUP", "parts",
+        "amount", 700, "payerId", t[0], "holderId", t[1], "method", "GROUP", "parts",
         List.of(body("participantId", t[1], "value", 6), body("participantId", t[2], "value", 1)));
     var result = postJson("/sync", op("expense", UUID.randomUUID(), t[0], 0, dinner), b, 200);
     assertTrue(result.path("body").path("allocations").findValues("amount").stream().anyMatch(n -> n.asLong() == 600));
+    var tripBody = (ObjectNode) records.find(t[0]).body().deepCopy();
+    tripBody.put("fundRate", 100);
+    tripBody.putObject("targets").put(t[2].toString(), 500);
+    var handover = body("from", t[1], "to", t[2], "date", "2026-10-02", "amount", 1);
+    tripBody.putArray("moves").add(handover);
+    postJson("/sync", op("trip", t[0], null, 1, tripBody), a, 400);
+    var topup = body("from",t[1],"to",t[0],"amount",500,"status","Confirmed","currency","INR");
+    postJson("/sync", op("settlement", UUID.randomUUID(), t[0], 0, topup), a, 200);
+    postJson("/sync", op("trip", t[0], null, 1, tripBody), b, 403);
+    postJson("/sync", op("trip", t[0], null, 1, tripBody), a, 200);
+    var changed = tripBody.deepCopy();
+    changed.putArray("moves");
+    postJson("/sync", op("trip", t[0], null, 2, changed), a, 400);
     ((ObjectNode)dinner.path("parts").get(0)).put("value", 5);
     postJson("/sync", op("expense", UUID.randomUUID(), t[0], 0, dinner), b, 400);
   }

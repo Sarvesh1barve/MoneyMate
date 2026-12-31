@@ -1,3 +1,4 @@
+import { Choice } from './choice';
 import {
   Component,
   ElementRef,
@@ -18,7 +19,7 @@ import { today } from './finance';
 
 @Component({
   selector: 'mm-trip-planner',
-  imports: [CommonModule, FormsModule, TicketViewer],
+  imports: [Choice, CommonModule, FormsModule, TicketViewer],
   templateUrl: './trip-planner.html',
   styleUrl: './trip-planner.css',
 })
@@ -35,7 +36,7 @@ export class TripPlanner {
   readonly files = computed(() =>
     this.s.attachments().filter((f) => f.planId === this.filePlan()?.id),
   );
-  readonly viewing = signal<{ file: TicketFile; blob: Blob } | null>(null);
+  readonly viewing = signal<{ file: TicketFile; blob: Blob; online?: boolean } | null>(null);
   readonly fileError = signal('');
   readonly filePlan = signal<Entry | null>(null);
   readonly fileLoaded = signal(false);
@@ -62,7 +63,12 @@ export class TripPlanner {
     });
     effect(() => {
       const opened = this.viewing();
-      if (opened && !this.s.savedTickets().some((t) => t.id === opened.file.id))
+      if (
+        opened &&
+        (opened.online
+          ? !this.files().some((t) => t.id === opened.file.id)
+          : !this.s.savedTickets().some((t) => t.id === opened.file.id))
+      )
         this.viewing.set(null);
     });
     effect(() => {
@@ -193,6 +199,11 @@ export class TripPlanner {
     this.selectedFile = input.files?.[0];
     this.uploadId = crypto.randomUUID();
     this.fileError.set('');
+    if (this.selectedFile && this.selectedFile.name.length > 120) {
+      this.fileError.set('Use a filename of up to 120 characters including the extension.');
+      this.selectedFile = undefined;
+      input.value = '';
+    }
     if (
       this.selectedFile &&
       (this.selectedFile.size === 0 ||
@@ -228,7 +239,7 @@ export class TripPlanner {
       this.fileBusy.set(false);
     }
   }
-  async download(file: TicketFile) {
+  async download(file: TicketFile, preview = false) {
     const plan = this.filePlan(),
       user = this.s.user()?.id;
     if (!plan || this.fileBusy()) return;
@@ -239,6 +250,10 @@ export class TripPlanner {
         (user && (await this.s.cache.ticket(user, file.id))) ||
         (await this.s.request(`${this.path(plan)}/${file.id}`));
       if (this.filePlan()?.id !== plan.id || this.s.user()?.id !== user) return;
+      if (preview) {
+        this.viewing.set({ file, blob, online: !this.saved(file) });
+        return;
+      }
       const url = URL.createObjectURL(blob),
         link = document.createElement('a');
       link.href = url;

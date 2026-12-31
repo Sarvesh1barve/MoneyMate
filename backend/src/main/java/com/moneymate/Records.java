@@ -467,6 +467,40 @@ public class Records {
           b.set("ownerParticipantId", old.body.path("ownerParticipantId"));
           b.set("ownerName", old.body.path("ownerName"));
         }
+        if (old != null)
+          for (String key : List.of("fundRate", "targets"))
+            if (!b.has(key) && old.body.has(key)) b.set(key, old.body.get(key));
+        if (b.has("fundRate")) number(b, "fundRate", 0, Money.MAX / 100);
+        if (b.has("targets")) {
+          ApiError.require(b.path("targets").isObject(), "Expected contribution totals.");
+          var keys = b.path("targets").fieldNames();
+          while (keys.hasNext()) {
+            String key = keys.next();
+            reference(uuid(json.createObjectNode().put("id", key), "id"), "participant", user, op.id);
+            number(b.path("targets"), key, 0, Money.MAX);
+          }
+        }
+        if (b.has("moves")) {
+          var moves = b.path("moves");
+          var prior = old == null ? json.createArrayNode() : old.body.path("moves");
+          ApiError.require(moves.isArray() && moves.size() >= prior.size()
+              && moves.size() <= prior.size() + 1, "Invalid custody history.");
+          for (int i = 0; i < prior.size(); i++)
+            ApiError.require(prior.get(i).equals(moves.get(i)), "Previous transfers cannot be changed.");
+          if (moves.size() > prior.size()) {
+            var move = moves.get(prior.size());
+            UUID from = uuid(move,"from"), to = uuid(move,"to");
+            reference(from,"participant",user,op.id);
+            reference(to,"participant",user,op.id);
+            ApiError.require(!from.equals(to), "Choose different holders.");
+            long amount = number(move, "amount", 1, Money.MAX);
+            ApiError.require(old != null && heldBy(old, from) >= amount,
+                "The holder has insufficient cash. Refresh the trip fund.");
+            date(move,"date");
+          }
+        } else if (old != null && old.body.has("moves")) {
+          b.set("moves",old.body.get("moves"));
+        }
       }
       case "participant" -> {
         if (b.has("guests")) number(b, "guests", 0, 99);
@@ -501,7 +535,14 @@ public class Records {
         ApiError.require(
             trip.body.path("currency").equals(b.path("currency")), "Currency must match the trip.");
         UUID payerId = uuid(b, "payerId");
-        if (!payerId.equals(op.tripId)) {
+        if (payerId.equals(op.tripId)) {
+          if (old == null || b.has("holderId") || !old.body.path("payerId").asText().equals(payerId.toString())) {
+            var holder = reference(uuid(b,"holderId"), "participant",user,op.tripId);
+            ApiError.require(holder.body.path("active").asBoolean(true)
+                || (old != null && old.body.path("holderId").equals(b.path("holderId"))), "Inactive fund holder.");
+          }
+        } else {
+          b.remove("holderId");
         Entry payer = reference(payerId, "participant", user, op.tripId);
         ApiError.require(!payer.deleted && (payer.body.path("active").asBoolean(true)
             || (old != null && old.body.path("payerId").asText().equals(payer.id.toString()))),
@@ -519,10 +560,10 @@ public class Records {
           if ("GROUP".equals(b.path("method").asText())) {
             long size = 1L + participant.body.path("guests").asInt();
             boolean saved = false;
-            if (old != null && "GROUP".equals(old.body.path("method").asText()))
+            if (old != null && Set.of("GROUP","EQUAL","SELECTED").contains(old.body.path("method").asText()))
               for (JsonNode prior : old.body.path("parts"))
                 if (id.toString().equals(prior.path("participantId").asText())
-                    && prior.path("value").asLong() == value) saved = true;
+                    && ("GROUP".equals(old.body.path("method").asText()) ? prior.path("value").asLong() : 1) == value) saved = true;
             ApiError.require(saved || value == size, "Group size changed. Review the split.");
           }
           parts.add(new Money.Part(id, value));
@@ -533,6 +574,32 @@ public class Records {
       case "plan" -> TripPlanning.validate(b);
       case "settlement" -> validateSettlement(user, op, old, b);
     }
+  }
+
+  // The trip is locked throughout validation. Custody never changes personal debt.
+  long heldBy(Entry trip, UUID person) {
+    long cash = 0;
+    String holder = person.toString();
+    String owner = trip.body.path("ownerParticipantId").asText();
+    for (JsonNode move : trip.body.path("moves")) {
+      long amount = move.path("amount").asLong();
+      if (holder.equals(move.path("from").asText())) cash -= amount;
+      if (holder.equals(move.path("to").asText())) cash += amount;
+    }
+    for (Entry row : db.query(
+        "select * from record where trip_id=? and deleted=false and kind in ('expense','settlement')",
+        this::map, trip.id)) {
+      var b = row.body;
+      if (!holder.equals(b.path("holderId").asText(owner))) continue;
+      long amount = b.path("amount").asLong();
+      if (row.kind.equals("expense")) {
+        if (uuid(b, "payerId").equals(trip.id)) cash -= amount;
+      } else if (b.path("status").asText().equals("Confirmed")) {
+        if (uuid(b, "to").equals(trip.id)) cash += amount;
+        if (uuid(b, "from").equals(trip.id)) cash -= amount;
+      }
+    }
+    return cash;
   }
 
   void validateSettlement(UUID user, Operation op, Entry old, ObjectNode b) {
@@ -550,6 +617,12 @@ public class Records {
         "Invalid settlement status.");
     var member = requireMember(op.tripId, user);
     boolean owner = member.role.equals("OWNER");
+    if (from.equals(op.tripId) || to.equals(op.tripId)) {
+      if (old != null && old.body.has("holderId")) b.set("holderId",old.body.get("holderId"));
+      else if (old != null) b.remove("holderId");
+      else if (b.has("holderId")) reference(uuid(b,"holderId"),"participant",user,op.tripId);
+      else b.put("holderId",find(op.tripId).body.path("ownerParticipantId").asText());
+    } else b.remove("holderId");
     if (old == null && owner && to.equals(op.tripId) && status.equals("Confirmed")) return;
     if (old == null) ApiError.require(status.equals("Pending"), "New settlements start Pending.");
     else {
