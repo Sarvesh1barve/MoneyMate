@@ -7,7 +7,8 @@ export type Kind =
   | 'trip'
   | 'participant'
   | 'expense'
-  | 'settlement';
+  | 'settlement'
+  | 'plan';
 export type Body = Record<string, any>;
 export interface Entry {
   id: string;
@@ -17,6 +18,7 @@ export interface Entry {
   version: number;
   deleted: boolean;
   body: Body;
+  createdAt: string;
   updatedAt: string;
 }
 export interface Operation {
@@ -53,8 +55,24 @@ export interface Snapshot {
   members: Member[];
   activity: Body[];
   serverTime: string;
+  attachments?: TicketFile[];
+}
+export interface TicketFile {
+  id: string;
+  tripId: string;
+  planId: string;
+  name: string;
+  size: number;
+  mediaType: 'application/pdf' | 'image/png' | 'image/jpeg';
+}
+export interface SavedTicket {
+  userId: string;
+  id: string;
+  file: TicketFile;
+  savedAt: string;
 }
 export interface Part {
+  headcount?: number;
   participantId: string;
   value: number;
 }

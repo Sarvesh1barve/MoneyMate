@@ -658,6 +658,18 @@ main {
 .more-filters {
   margin-top: 10px;
 }
+.trip-expense-count {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.expense-added {
+  font-variant-numeric: tabular-nums;
+}
 .pill {
   display: inline-block;
   padding: 3px 7px;
@@ -726,12 +738,12 @@ main {
 .settlement-suggestion button {
   margin-top: 8px;
 }
-.split-detail {
-  font-size: 11px;
-  display: flex;
-  justify-content: space-between;
-  padding: 5px 0;
+.trip-expense-list .transaction-row:has(mm-expense-shares) {
+  flex-wrap: wrap;
+  row-gap: 0.25rem;
 }
+.trip-expense-list mm-expense-shares {flex: 0 0 100%; width:100%}
+
 .join-card {
   padding: 18px 24px;
 }
@@ -1358,7 +1370,7 @@ footer {
     gap: 18px;
     margin-bottom: 24px;
   }
-  .page-heading > button {
+  .page-heading > button:not(.always-visible) {
     display: none;
   }
   .metrics {
@@ -1521,9 +1533,109 @@ footer {
     max-width: 100px;
   }
 }
+
+.remember-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.remember-option input {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+}
+.invite-banner {
+  margin-bottom: 20px;
+  border-color: var(--accent);
+}
+.trip-selector .new-trip {
+  border-style: dashed;
+  flex-shrink: 0;
+}
+.invite-result input {
+  min-width: 0;
+  width: 100%;
+}
+.auth-card > .full {
+  margin-top: 12px;
+}
+.payment-summary {
+  margin: 20px 0;
+}
+.payment-line {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.payment-line > strong {
+  font-size: 17px;
+  color: var(--accent);
+}
+.payment-summary > small {
+  display: block;
+  margin-top: 14px;
+}
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
     scroll-behavior: auto !important;
   }
 }
+
+.fund-line {display:grid;gap:.45rem;padding-block:.85rem;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.fund-line label,.form-grid > *, .row-main, .card, fieldset, .filters > *, form, details {min-width:0}
+.fund-line small, .row-main small, dialog small {overflow-wrap:anywhere;white-space:normal}
+details.card > summary {font-weight:700;cursor:pointer;overflow-wrap:anywhere}
+dialog {max-width:calc(100vw - 1rem);max-height:92dvh;overscroll-behavior:contain}
+.row-actions {flex-wrap:wrap}
+@media(max-width:600px){
+  input:not([type=checkbox]), select, textarea,.filters select,.filters input {font-size:16px;max-width:100%}
+  .form-grid {grid-template-columns:minmax(0,1fr)}
+  .row-main > strong,.row-main > small {white-space:normal;overflow-wrap:anywhere;max-width:100%}
+  .card h2,.card h3,.trip-header h1,.transaction-row strong {overflow-wrap:anywhere}
+  button {white-space:normal}
+}
+
+select {
+  appearance:none;
+  padding-right:2rem;
+  background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+  background-position:calc(100% - 17px) 52%,calc(100% - 12px) 52%;
+  background-size:5px 5px;
+  background-repeat:no-repeat;
+  cursor:pointer;
+  text-overflow:ellipsis;
+}
+dialog.choice-panel {
+  position:fixed;inset:auto 0 0;margin:0 auto;width:100%;max-width:100%;
+  background:var(--surface);color:var(--ink);border:1px solid var(--line);
+  padding:.65rem;box-shadow:0 12px 44px #10282035;border-radius:18px;
+  max-height: min(72dvh,30rem);overflow:auto;
+  padding-bottom:max(.65rem,env(safe-area-inset-bottom));
+}
+dialog.choice-panel[open] {display:flex;flex-direction:column;gap:.45rem}
+.choice-panel::backdrop {background:rgb(10 33 26 / .2)}
+.choice-panel header {display:flex;align-items:center;justify-content:space-between;gap:.5rem;overflow-wrap:anywhere}
+.choice-panel header button {font-size:.85rem}
+.choice-list {overflow:auto;overscroll-behavior:contain}
+.choice-list button {display:block;width:100%;min-height:44px;text-align:left;background:transparent;color:inherit;border:0;border-radius:10px;overflow-wrap:anywhere;padding:.65rem .85rem}
+.choice-list button[hidden]{display:none}
+.choice-list button:hover,.choice-list button:focus-visible,.choice-list button[aria-pressed=true]{background:var(--soft);color:var(--accent)}
+.choice-list button[aria-pressed=true]::before{content:'✓  ';font-weight:700}
+
+.families, .family-editor {display:grid; gap:.8rem;overflow-wrap:anywhere}
+.family-box {background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:.9rem;margin:0;min-width:0}
+.family-box summary {cursor:pointer;font-weight:700}
+.family-box legend {font-weight:700;max-width:100%;overflow-wrap:anywhere}
+.family-box label {margin-bottom:.55rem}
+.family-line {display:flex;flex-wrap:wrap;justify-content:space-between;gap:.45rem;padding:.55rem 0;border-bottom:1px solid var(--line)}
+.family-roster {max-height:32dvh;overflow:auto;padding:.35rem}
+.family-roster label {display:flex;align-items:center;gap:.6rem;min-height:38px}
+.family-roster input {flex:none;width:1.15rem;height:1.15rem;accent-color:var(--accent)}
+.families .section-heading {flex-wrap:wrap}
+.family-editor [role=alert] {color:var(--danger)}
+.families, .families > *, .settlement-suggestion {min-width:0;overflow-wrap:anywhere}

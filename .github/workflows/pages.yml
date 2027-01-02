@@ -28,7 +28,10 @@ jobs:
         env:
           MONEYMATE_API_URL: ${{ vars.MONEYMATE_API_URL }}
         run: node scripts/set-api.mjs
-      - run: npm run build:pages
+      - name: Build frontend for the published path
+        env:
+          MONEYMATE_BASE_HREF: ${{ vars.MONEYMATE_BASE_HREF }}
+        run: npx ng build --base-href "${MONEYMATE_BASE_HREF:-/MoneyMate/}"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: frontend/dist/frontend/browser

@@ -21,6 +21,7 @@ const entry = (kind: string, id: string, body: any, tripId: string | null = null
   body,
   version: 1,
   deleted: false,
+  createdAt: '',
   updatedAt: '',
 });
 test('minor units preserve precision and currencies', () => {
@@ -187,6 +188,8 @@ test('only confirmed settlements change net balances', () => {
     ),
   ];
   assert.deepEqual(settlements(tripBalances(rows, 'trip')), [{ from: 'b', to: 'a', amount: 5000 }]);
+  rows[1].body['active'] = false;
+  assert.deepEqual(settlements(tripBalances(rows, 'trip')), [{ from: 'b', to: 'a', amount: 5000 }]);
   const payment = entry(
     'settlement',
     's',
@@ -214,4 +217,80 @@ test('monthly budgets clamp month-end boundaries without date overflow', () => {
   assert.equal(budgetEnd({ startDate: '2026-01-01', period: 'MONTH' }), '2026-01-31');
   assert.equal(budgetEnd({ startDate: '2026-01-31', period: 'MONTH' }), '2026-02-27');
   assert.equal(budgetEnd({ startDate: '2024-01-31', period: 'MONTH' }), '2024-02-28');
+});
+
+test('group shares and unequal deposits leave only the unused fund to refund', () => {
+  const allocations = split(701, 'GROUP', [
+    { participantId: 'a', value: 6 },
+    { participantId: 'b', value: 1 },
+  ]);
+  assert.deepEqual(
+    allocations.map((x) => x.amount),
+    [601, 100],
+  );
+  const rows = [
+    entry('participant', 'a', { guests: 5 }, 'trip'),
+    entry('participant', 'b', {}, 'trip'),
+    entry('settlement', 'one', { from: 'a', to: 'trip', amount: 650, status: 'Confirmed' }, 'trip'),
+    entry('settlement', 'two', { from: 'b', to: 'trip', amount: 100, status: 'Confirmed' }, 'trip'),
+    entry('expense', 'e', { payerId: 'trip', amount: 701, allocations }, 'trip'),
+  ];
+  assert.deepEqual(settlements(tripBalances(rows, 'trip')), [
+    { from: 'trip', to: 'a', amount: 49 },
+  ]);
+});
+
+import { fundLedger, target, revisedSplit } from '../src/app/trip-fund';
+test('headcount updates change expected money, never the receipts or total held', () => {
+  const trip = entry('trip', 't', {
+    ownerParticipantId: 'a',
+    fundRate: 10000,
+    moves: [{ from: 'a', to: 'b', amount: 10000 }],
+  });
+  const a = entry('participant', 'a', { guests: 2 }, 't');
+  assert.equal(target(trip, a), 30000);
+  a.body['guests'] = 4;
+  assert.equal(target(trip, a), 50000);
+  trip.body['targets'] = { a: 42000 };
+  assert.equal(target(trip, a), 42000);
+  const receipts = [
+    entry('settlement', 's', { from: 'a', to: 't', amount: 30000, status: 'Confirmed' }, 't'),
+    entry(
+      'settlement',
+      'r',
+      { from: 't', to: 'a', holderId: 'a', amount: 1000, status: 'Confirmed' },
+      't',
+    ),
+  ];
+  const rows = fundLedger(trip, receipts, [
+    entry('expense', 'e', { payerId: 't', holderId: 'b', amount: 2500 }, 't'),
+  ]);
+  assert.equal(rows.received.get('a'), 29000);
+  assert.equal(rows.held.get('a'), 19000);
+  assert.equal(rows.held.get('b'), 7500);
+});
+test('historical review preserves other weights and enforces manual totals', () => {
+  const original = {
+    method: 'GROUP',
+    parts: [
+      { participantId: 'a', value: 3 },
+      { participantId: 'b', value: 2 },
+    ],
+    amount: 800,
+    currency: 'INR',
+  };
+  const changed = revisedSplit(original, 'a', 6, {});
+  assert.deepEqual(
+    changed['allocations'].map((a: any) => a.amount),
+    [600, 200],
+  );
+  assert.equal(original.parts[0].value, 3);
+  const manual = { ...original, method: 'PERCENT' };
+  assert.throws(() => revisedSplit(manual, 'c', 2, { a: '40', b: '40', c: '30' }));
+  assert.deepEqual(
+    revisedSplit(manual, 'c', 2, { a: '40', b: '40', c: '20' })['allocations'].map(
+      (x: any) => x.amount,
+    ),
+    [320, 320, 160],
+  );
 });

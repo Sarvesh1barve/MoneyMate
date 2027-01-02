@@ -1,5 +1,27 @@
 # Local verification report
 
+## Named trip participants and endpoint display: 2026-12-06
+
+Every authorized trip member can add, rename, remove, and restore an unlinked named person. The person needs no account; they are included in new equal splits by default. Removing them excludes them from future expenses while old shares and balances remain. Linked members still require owner control for access changes. The frontend no longer displays or accepts an API endpoint; the Pages build supplies it through `config.json`. The endpoint remains visible to browsers in network traffic and is not a credential.
+
+Backend tests passed with a nonmember denied, a member adding an unlinked person, a three-person equal split, preserved balance after removal, inactive-person rejection for new expenses and invitations, old-expense editing, and restoration. Frontend unit tests passed 20/20. Both existing browser flows passed against an isolated Spring/PostgreSQL test stack, including a 390 × 844 mobile flow where a member added and removed a named person and a later expense omitted them. The production frontend build passed.
+
+## Pages endpoint and email reset: 2026-12-06
+
+The frontend prefers the API origin published from the GitHub Actions `MONEYMATE_API_URL` variable, clearing an older browser override when that variable is set. The password reset flow sends a 15-minute, single-use link through the laptop's SMTP account, stores only its SHA-256 token hash, and revokes active sessions, remembered devices, passkeys, and sign-in challenges after use. Unknown addresses receive the same public response as known ones. Backend integration tests use a mocked mail sender and cover expiry, invalid/replayed links, and session revocation. A local production-build browser check opened both the forgot-password and reset forms. A live reset request was later accepted by the configured SMTP service, but inbox delivery has not been independently confirmed.
+
+## Trip expense ordering and filters: 2026-10-03
+
+The Expenses tab now defaults to newest **addition** time, shows the local date and time each expense was added, and separates that from the expense's chosen calendar date. Search, payer, inclusive expense-date filters, and added-time/date/amount sorting work together. The list does not change its addition order when an expense is edited. A new server `created_at` column is immutable; migration V4 reconstructs earlier expense times from creation activity when available, otherwise uses their last known update timestamp. Pending offline entries show their local addition time until the authoritative server creation time arrives.
+
+`npm.cmd test` passed **20/20** frontend tests; `backend\mvnw.cmd -q test` passed **20/20** tests (15 integration and 5 money) with disposable PostgreSQL and all four migrations. `npm.cmd run build:pages` passed. The 390 × 844 Chromium flow passed with two expenses: it checked default newest-added order, displayed added time, alternate expense-date order, payer/search/date filters, and the prior invite/split/remembered-sign-in/passkey flow. A custom-format backup of the production database was created before V4 and its archive catalog was readable; a full restore is still untested. Physical iPhone layout and time-zone display have not been tested.
+
+## Trip and sign-in update: 2026-10-02
+
+On the new `feat/trip-invites-device-login` branch, `npm.cmd test` passed **17/17** frontend tests and `npm.cmd run build:pages` built the `/MoneyMate/` bundle. `backend\mvnw.cmd -q test` passed **19/19** tests against disposable native PostgreSQL, including a general single-use invitation, remembered-device challenge replay/revocation, and real WebAuthn registration/assertion/replay/revocation. A 390 × 844 Chromium browser test passed: two trips could be created, a link opened in a second account and joined automatically, a ₹100 equal-split expense displayed “Bob pays Alice ₹50”, the remembered session survived reload, and a virtual platform passkey signed in after logout. The original comprehensive two-user/offline browser test also passed against the updated backend.
+
+The current-user participant now defaults as the expense payer. The last browser rerun used a freshly rebuilt frontend and passed. Testing used port 8081 and a disposable database; production data was not used. A pre-migration custom-format production backup was made and its archive catalog read successfully, but a full restore remains untested. Physical iPhone Face ID/Touch ID, share sheet, and Pages deployment have not been verified in this local run.
+
 The completed local checks below ran on Windows with Node 22.14.0, Java 21.0.12, Angular 21.2.25, Spring Boot 3.5.16, Maven 3.9.11, native test PostgreSQL 14.15, and Playwright Chromium 153. Tests used synthetic accounts and a disposable database, never a production database. Run logs were generated on 2026-10-01.
 
 ## Results
@@ -44,7 +66,7 @@ The browser scenario registers Alice and Bob in separate contexts, checks person
 
 ## Implementation limits
 
-Sessions require re-login after refresh or their 30-minute expiry. Cached data is available on a trusted device without local encryption. Password recovery/email verification, recurring transactions/budgets, bank integration, payment execution, multiple payer entry, currency conversion, instant realtime updates, and JSON import are not implemented. Sharing a settlement summary never grants access or changes payment status. Full snapshots and indefinitely retained operation IDs/tombstones are intended for a small group. See [architecture](ARCHITECTURE.md) for these choices and ownership rules.
+Sessions require re-login after refresh or their 30-minute expiry unless the user opts into remembered sign-in for up to 30 days on that browser. A passkey may also be used for fresh sign-in on a supported device. Cached data is available on a trusted device without local encryption. Password recovery/email verification, recurring transactions/budgets, bank integration, payment execution, multiple payer entry, currency conversion, instant realtime updates, and JSON import are not implemented. Sharing a settlement summary never grants access or changes payment status. Full snapshots and indefinitely retained operation IDs/tombstones are intended for a small group. See [architecture](ARCHITECTURE.md) for these choices and ownership rules.
 
 ## Main files
 
@@ -58,3 +80,19 @@ Sessions require re-login after refresh or their 30-minute expiry. Cached data i
 - `.github/workflows/`: CI and frontend-only Pages publishing.
 - `scripts/start-backend.ps1`, `scripts/start-local-stack.ps1`, `scripts/stop-local-stack.ps1`, `backend/.env.example`, Maven wrapper: local operation.
 - `README.md`, `docs/ARCHITECTURE.md`, `docs/API.md`: exact commands, deployment, backup/recovery, ownership and API documentation.
+
+
+## Trip planning verification (2026-12-29)
+
+- Frontend: `npm.cmd test` passed all 28 tests after offline ticket support; `npm.cmd run build:pages` passed under `/MoneyMate/`.
+- Backend: `mvnw.cmd -q verify` passed 20 integration tests and 5 money tests and packaged the production jar. V7 migrated a fresh disposable PostgreSQL database successfully. New checks cover trip scope, shared plan visibility, stale versions, idempotent retries, revoked access, HTTPS link/date/time validation, file authorization, file bytes returned intact, filename/type/body-size validation, deleted-upload replay and attachment cleanup on plan deletion.
+- New browser test `trip-planning.spec.ts` passed using two separate browser contexts and the isolated PostgreSQL/Spring test server on port 8081. It covered a local-date overnight itinerary, travel/PNR/contact details, shared visibility, PDF upload/download, Google Maps URL generation, a blocked-API offline note edit and single-record synchronization after reconnect, and a 390 × 844 mobile layout without horizontal overflow. It uses synthetic test accounts and tickets, never the production users' private data.
+- Maps links were checked for correct destinations, not live navigation in the Google Maps iPhone app. Physical iPhone file download/upload behavior, HEIC conversion and antivirus scanning were not tested or implemented. Saving offline ticket copies initially requires a reachable backend.
+- Existing browser regressions also passed: `trip-invite-signin.spec.ts` and `two-users.spec.ts` (2 tests), covering multiple trips, invitations, named participants, passkeys, private data, shared expenses, revocation, real test-server interruption and the offline PWA shell.
+- The laptop PostgreSQL 17 database was backed up locally before deployment. The production backend restarted successfully and applied V7 from V6. Both loopback and ngrok HTTPS `/api/health` returned `{"status":"up"}`. No production user accounts or trip data were used for write tests.
+
+## Offline ticket verification (2026-12-29)
+
+- Frontend: 28 unit tests passed, including IndexedDB schema upgrade, per-account ticket isolation, removal after logout, server deletion and access revocation, pending edits, incomplete downloads and safe removal. `npm.cmd run build:pages` passed with the PDF.js worker and reader assets under the repository base path and cached in the PWA asset group.
+- Browser: `offline-tickets.spec.ts` passed on an isolated test database with a 390 × 844 browser. It saved a two-page PDF and PNG, went offline, reloaded the PWA, rendered/navigated the PDF in-app and displayed the image. After reconnection, server deletion removed the local PDF copy. Signing out removed the remaining account ticket bytes from IndexedDB.
+- Physical iPhone testing is not available here. Browser storage can be evicted, no client-side encryption is claimed, and revocation cannot reach an offline device until its next successful sync. Users should test saved tickets before a journey and keep another copy of essential travel documents.

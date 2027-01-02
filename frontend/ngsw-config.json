@@ -12,12 +12,17 @@
           "/*.js",
           "/manifest.webmanifest",
           "/favicon.svg",
-          "/icons/**"
+          "/icons/**",
+          "/pdfjs/**"
         ]
       }
     }
   ],
   "dataGroups": [],
-  "navigationUrls": ["/**", "!/**/*.*", "!/api/**"],
+  "navigationUrls": [
+    "/**",
+    "!/**/*.*",
+    "!/api/**"
+  ],
   "navigationRequestStrategy": "performance"
 }

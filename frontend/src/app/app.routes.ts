@@ -5,5 +5,6 @@ export const routes: Routes = [
   ...['home', 'transactions', 'accounts', 'budgets', 'trips', 'insights', 'settings'].map(
     (path) => ({ path, component: Workspace, data: { page: path } }),
   ),
+  { path: 'reset', component: Workspace, data: { page: 'reset' } },
   { path: '**', redirectTo: 'home' },
 ];

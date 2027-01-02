@@ -2,11 +2,11 @@ import { test, expect, Page } from '@playwright/test';
 import { writeFile, unlink, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 const password = 'MoneyMate-test-password!';
-const marker = path.resolve('../.local/pause-api');
+const testPort = process.env['MM_TEST_PORT']!;
+const apiOrigin = `http://localhost:${testPort}`;
+const marker = path.resolve(`../.local/pause-api-${testPort}`);
 async function register(page: Page, email: string, name: string) {
   await page.goto('./');
-  await page.getByLabel('API endpoint', { exact: true }).fill('http://localhost:8080');
-  await page.getByRole('button', { name: 'Save endpoint', exact: true }).click();
   await page.getByRole('button', { name: 'New here? Create an account' }).click();
   await page.getByLabel('Your name', { exact: true }).fill(name);
   await page.getByLabel('Email', { exact: true }).fill(email);
@@ -61,7 +61,7 @@ test('two users, private money, shared trip, revocation, real server interruptio
   await d.getByRole('button', { name: 'Save trip', exact: true }).click();
   await synced(a);
   await a.getByRole('tab', { name: 'Participants' }).click();
-  await a.getByRole('button', { name: '＋ Add participant', exact: true }).click();
+  await a.getByRole('button', { name: '＋ Add person by name', exact: true }).click();
   d = a.getByRole('dialog');
   await d.getByLabel('Name', { exact: true }).fill('Bob');
   await d.getByRole('button', { name: 'Save participant', exact: true }).click();
@@ -118,7 +118,7 @@ test('two users, private money, shared trip, revocation, real server interruptio
     .poll(
       async () => {
         try {
-          await fetch('http://localhost:8080/api/health');
+          await fetch(`${apiOrigin}/api/health`);
           return false;
         } catch {
           return true;
@@ -140,7 +140,7 @@ test('two users, private money, shared trip, revocation, real server interruptio
     .poll(
       async () => {
         try {
-          return (await fetch('http://localhost:8080/api/health')).ok;
+          return (await fetch(`${apiOrigin}/api/health`)).ok;
         } catch {
           return false;
         }
@@ -155,15 +155,8 @@ test('two users, private money, shared trip, revocation, real server interruptio
   await expect(b.getByText('Offline chai', { exact: true })).toHaveCount(1);
   await a.reload();
   await expect(a.getByRole('heading', { name: 'Goa weekend', exact: true })).toBeVisible();
-  await expect(a.locator('.status')).toContainText('Offline workspace');
-  await a.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await a.getByLabel('Email', { exact: true }).fill(alice);
-  await a.getByLabel('Password', { exact: true }).fill(password);
-  await a
-    .locator('.auth-card form')
-    .getByRole('button', { name: /Sign in/ })
-    .click();
-  await synced(a);
+  // Automatic device sign-in should recover without a password prompt after the restart.
+  await expect(a.locator('.status')).toHaveText('Synced', { timeout: 30000 });
   await a.getByRole('tab', { name: 'Overview', exact: true }).click();
   await expect(a.locator('.settlement-suggestion')).toContainText('₹40.00');
   await a.getByRole('button', { name: 'Record as Pending', exact: true }).click();
@@ -202,6 +195,25 @@ test('two users, private money, shared trip, revocation, real server interruptio
   await expect(a.getByRole('heading', { name: 'A clearer picture.' })).toBeVisible();
   await expect(a.getByText('Alice private lunch', { exact: true })).toBeVisible();
   await contextA.setOffline(false);
+  for (const width of [320, 375, 430, 768, 1280]) {
+    await a.setViewportSize({ width, height: 830 });
+    for (const path of [
+      'home',
+      'transactions',
+      'accounts',
+      'budgets',
+      'trips',
+      'insights',
+      'settings',
+    ]) {
+      await a.goto('./#/' + path);
+      await a.waitForTimeout(150);
+      expect(
+        await a.evaluate(() => document.documentElement.scrollWidth),
+        path + ' width ' + width,
+      ).toBeLessThanOrEqual(width + 1);
+    }
+  }
   expect(errors).toEqual([]);
   await contextA.close();
   await contextB.close();

@@ -49,6 +49,30 @@
     </div>
   </header>
   <main>
+    @if (s.incomingInvite()) {
+      <section class="card invite-banner" aria-label="Trip invitation">
+        <h2>{{ s.joining() ? 'Joining your trip…' : 'You have a trip invitation' }}</h2>
+        <p>
+          {{
+            s.authenticated()
+              ? 'We’ll add your account and open the trip. Your personal finances stay private.'
+              : 'Sign in or create an account below. We’ll then add you and open the trip automatically.'
+          }}
+        </p>
+        @if (s.authenticated() && !s.joining()) {
+          <button (click)="acceptInvitation()">Retry joining</button>
+        }
+        @if (s.user() && !s.authenticated()) {
+          <button (click)="authOpen = true">Sign in to join</button>
+        }
+        <button class="text-button" [disabled]="s.joining()" (click)="cancelInvitation()">
+          Dismiss invitation
+        </button>
+      </section>
+    }
+    @if (s.authNotice()) {
+      <div class="notice" role="status">{{ s.authNotice() }}</div>
+    }
     @if (notice()) {
       <div class="notice" role="status">
         {{ notice()
@@ -60,7 +84,40 @@
     @if (!s.ready()) {
       <section class="empty"><h1>Opening your workspace…</h1></section>
     }
-    @if (s.ready() && (!s.user() || authOpen)) {
+    @if (s.ready() && page() === 'reset') {
+      <section class="card auth-card" style="max-width: 480px; margin: 40px auto">
+        <h1>Set a new password</h1>
+        <p class="muted">Reset links expire after 15 minutes and work once.</p>
+        <form (ngSubmit)="confirmPasswordReset()">
+          <label
+            >New password<input
+              name="resetPassword"
+              type="password"
+              [(ngModel)]="password"
+              autocomplete="new-password"
+              minlength="8"
+              maxlength="64"
+              required
+          /></label>
+          <small class="muted">Use 8–64 characters. A unique passphrase of 12 or more characters is safer. Avoid names, birthdays, and passwords used elsewhere. The server accepts up to 72 UTF-8 bytes.</small>
+          <label>Confirm new password<input
+              name="resetConfirmPassword"
+              type="password"
+              [(ngModel)]="resetConfirmPassword"
+              autocomplete="new-password"
+              minlength="8"
+              maxlength="64"
+              required
+          /></label>
+          @if (resetConfirmPassword && password !== resetConfirmPassword) {
+            <small class="muted" role="alert">The passwords do not match.</small>
+          }
+          <button class="primary full" [disabled]="saving() || !resetToken || password !== resetConfirmPassword">Change password</button>
+        </form>
+        <a routerLink="/home">Back to sign in</a>
+      </section>
+    }
+    @if (s.ready() && page() !== 'reset' && (!s.user() || authOpen)) {
       <section class="onboarding">
         <div class="welcome-copy">
           <span class="eyebrow">LESS GUESSWORK. MORE LIVING.</span>
@@ -91,60 +148,83 @@
                 : 'Sign in to connect with your laptop server.'
             }}
           </p>
-          <form (ngSubmit)="authenticate()">
-            @if (register) {
+          @if (forgot) {
+            <form (ngSubmit)="recoverPassword()">
+              <p class="muted">Enter your account email. If it exists, we’ll send a reset link.</p>
               <label
-                >Your name<input
-                  name="name"
-                  [(ngModel)]="name"
-                  autocomplete="name"
-                  maxlength="80"
+                >Email<input
+                  name="resetEmail"
+                  type="email"
+                  [(ngModel)]="email"
+                  autocomplete="email"
                   required
               /></label>
-            }
-            <label
-              >Email<input
-                name="email"
-                [(ngModel)]="email"
-                type="email"
-                autocomplete="username"
-                required
-                maxlength="254" /></label
-            ><label
-              >Password<input
-                name="password"
-                [(ngModel)]="password"
-                type="password"
-                [autocomplete]="register ? 'new-password' : 'current-password'"
-                minlength="12"
-                maxlength="64"
-                required
-            /></label>
-            @if (register) {
+              <button class="primary full" [disabled]="saving() || !s.apiUrl()">
+                Send reset link
+              </button>
+            </form>
+            <button class="text-button full" (click)="forgot = false">Back to sign in</button>
+          } @else {
+            <form (ngSubmit)="authenticate()">
+              @if (register) {
+                <label
+                  >Your name<input
+                    name="name"
+                    [(ngModel)]="name"
+                    autocomplete="name"
+                    maxlength="80"
+                    required
+                /></label>
+              }
+              <label
+                >Email<input
+                  name="email"
+                  [(ngModel)]="email"
+                  type="email"
+                  autocomplete="username"
+                  required
+                  maxlength="254" /></label
+              ><label
+                >Password<input
+                  name="password"
+                  [(ngModel)]="password"
+                  type="password"
+                  [autocomplete]="register ? 'new-password' : 'current-password'"
+                  minlength="8"
+                  maxlength="64"
+                  required
+              /></label>
+              @if (register) {
+                <small class="muted"
+                  >Use at least 8 characters. A unique passphrase of 12 or more is safer. Passwords are hashed on the server.</small
+                >
+              }
+              <small class="muted">This device stays signed in. Sign out after using a shared device.</small>
+              <button class="primary full" [disabled]="saving() || !s.apiUrl()">
+                {{ saving() ? 'Connecting…' : register ? 'Create account' : 'Sign in' }}
+                <span>→</span>
+              </button>
+            </form>
+            @if (passkeySupported && !register) {
+              <button
+                class="full"
+                (click)="authenticatePasskey()"
+                [disabled]="saving() || !s.apiUrl()"
+              >
+                Sign in with a passkey
+              </button>
               <small class="muted"
-                >Use at least 12 characters. Passwords are securely hashed on the server.</small
+                >Face ID, Touch ID, or device screen lock. Add a passkey in Settings after signing
+                in.</small
               >
             }
-            <button class="primary full" [disabled]="saving() || !s.apiUrl()">
-              {{ saving() ? 'Connecting…' : register ? 'Create account' : 'Sign in' }}
-              <span>→</span>
+            <button class="text-button full" (click)="register = !register">
+              {{ register ? 'Already have an account? Sign in' : 'New here? Create an account' }}
             </button>
-          </form>
-          <button class="text-button full" (click)="register = !register">
-            {{ register ? 'Already have an account? Sign in' : 'New here? Create an account' }}
-          </button>
-          <details [open]="!s.apiUrl()">
-            <summary>Connect your backend</summary>
-            <p class="muted">
-              Enter your HTTPS ngrok origin. For local development, use http://localhost:8080.
-            </p>
-            <label
-              >API endpoint<input
-                type="url"
-                [(ngModel)]="endpoint"
-                [placeholder]="s.apiUrl() || 'https://your-endpoint.ngrok.app'" /></label
-            ><button (click)="configure()">Save endpoint</button>
-          </details>
+            @if (!register) {
+              <button class="text-button full" (click)="forgot = true">Forgot password?</button>
+            }
+          }
           @if (s.user()) {
             <button class="text-button full" (click)="authOpen = false">
               Continue in cached workspace
@@ -157,7 +237,7 @@
         </div>
       </section>
     }
-    @if (s.user() && !authOpen) {
+    @if (s.ready() && s.user() && !authOpen && page() !== 'reset') {
       @if (!s.authenticated() || s.state() === 'Server unavailable') {
         <div class="offline-banner">
           ⌂
@@ -497,7 +577,7 @@
             <h1>Better together.</h1>
             <p>Trips, households, events, and everything in between.</p>
           </div>
-          <button class="primary" (click)="open('trip')">＋ Create group</button>
+          <button class="primary always-visible" (click)="open('trip')">＋ Create group</button>
         </div>
         <details class="card join-card" [open]="!!joinCode">
           <summary>Have an invitation? Join a trip</summary>
@@ -509,17 +589,14 @@
             ><button [disabled]="!s.authenticated()" (click)="join()">Join trip</button>
           </div>
           <small class="muted"
-            >Sign in to accept. Each invitation links you to one named participant in one
-            trip.</small
+            >Usually you can just open the shared link. Pasting a code here is optional.</small
           >
         </details>
         @if (trip(); as trip) {
           <div class="trip-selector">
+            <button class="new-trip" (click)="open('trip')">＋ New trip</button>
             @for (t of rows('trip'); track t.id) {
-              <button
-                [class.selected]="trip.id === t.id"
-                (click)="selectedTrip.set(t.id); invitation = ''"
-              >
+              <button [class.selected]="trip.id === t.id" (click)="selectTrip(t.id)">
                 {{ t.body['name'] }}
               </button>
             }
@@ -531,7 +608,7 @@
               >
               <h2>{{ trip.body['name'] }}</h2>
               <p>
-                {{ tripRows('participant').length }} participants ·
+                {{ activeTripParticipants().length }} active participants ·
                 {{ tripRows('expense').length }} expenses
               </p>
             </div>
@@ -542,15 +619,63 @@
             <div class="row-actions">
               <button (click)="summary()">Share summary ↗</button>
               @if (owner()) {
+                <button
+                  class="primary"
+                  [disabled]="inviteBusy || !s.authenticated()"
+                  (click)="invite()"
+                >
+                  {{ inviteBusy ? 'Creating link…' : 'Invite someone ↗' }}
+                </button>
                 <button (click)="open('trip', trip)">Edit group</button
                 ><button class="danger-text" (click)="remove(trip)">Delete group</button>
               }
               <button class="primary" (click)="open('expense')">＋ Add expense</button>
             </div>
           </section>
+          @if (invitation) {
+            <section class="card invite-result">
+              <label
+                >Single-use invitation · expires in 24 hours<input readonly [value]="invitation"
+              /></label>
+              <p>
+                Send this link to one person. They open it, sign in or register, and join
+                automatically. Create another link for the next person. Existing expenses keep their
+                original split until edited.
+              </p>
+              <div class="row-actions">
+                <button class="primary" (click)="shareInvitation()">Share invitation</button
+                ><button (click)="copyInvitation()">Copy link</button>
+              </div>
+            </section>
+          }
+          <section class="card payment-summary" aria-label="Who pays whom">
+            <div class="section-heading">
+              <div>
+                <span class="eyebrow">AT A GLANCE</span>
+                <h2>Who pays whom</h2>
+                <p>Based on all expenses and confirmed settlements in this trip.</p>
+                @if (reviewRequired()) {<small>Review outstanding payments in Settlements before paying.</small>}
+                @if (families().length) { <small>Family payments go through each coordinator. See Settlements for details.</small> }
+              </div>
+            </div>
+            @for (transfer of suggestions(); track transfer.from + transfer.to) {
+              <div class="payment-line">
+                <span
+                  ><strong>{{ familyLabel(transfer.from) }}</strong> pays
+                  <strong>{{ familyLabel(transfer.to) }}</strong></span
+                ><strong>{{ amount(transfer.amount, tripCurrency()) }}</strong>
+              </div>
+            } @empty {
+              <p class="muted">{{ reviewRequired() ? 'Review earlier transfers in Settlements.' : 'No transfers needed.' }}</p>
+            }
+            <small class="muted"
+              >These are suggested payments. Sharing a summary or opening a payment app does not
+              mark anything paid.</small
+            >
+          </section>
           <div class="tabs" role="tablist">
             @for (
-              tab of ['overview', 'expenses', 'participants', 'settlements', 'activity'];
+              tab of ['overview', 'planning', 'expenses', 'participants', 'settlements', 'activity'];
               track tab
             ) {
               <button
@@ -563,13 +688,51 @@
               </button>
             }
           </div>
+          @if (tripTab() === 'planning') {
+            <mm-trip-planner [tripId]="trip.id" />
+          }
+          <ng-template #paymentSuggestions>
+              <section class="card">
+                <h2>A simpler way to settle</h2>
+                @if (reviewRequired()) {<p role="alert">Review earlier transfers under Settlements before making another payment.</p>}
+                <p class="muted">Only confirmed payments change the totals. A coordinator settles for the whole family.</p>
+                @for (t of suggestions(); track t.from + t.to) {
+                  <div class="settlement-suggestion">
+                    <strong>{{ familyLabel(t.from) }} → {{ familyLabel(t.to) }}</strong>
+                    <div>
+                      {{ familyLabel(t.from) }} pays {{ familyLabel(t.to) }}
+                      {{ amount(t.amount, tripCurrency()) }}
+                    </div>
+                    <button
+                      class="small"
+                      [disabled]="settlementExists(t) || overlaps(t)"
+                      (click)="recordSettlement(t)"
+                    >
+                      {{ overlaps(t) ? 'Review earlier payment first' : settlementExists(t) ? 'Settlement already pending' : 'Record as Pending' }}
+                    </button>
+                  </div>
+                } @empty {
+                  <div class="empty compact">
+                    @if (reviewRequired()) {
+                      <p>No new transfers suggested. Resolve the flagged payments before closing the trip.</p>
+                    } @else {
+                      <h3>All square.</h3>
+                      <p>No outstanding balances.</p>
+                    }
+                  </div>
+                }
+              </section>
+          </ng-template>
           @if (tripTab() === 'overview') {
             <div class="dashboard-grid">
               <section class="card">
-                <h2>Everyone’s balance</h2>
+                <h2>Individual balances</h2>
+                @if (families().length) {
+                  <p>Family members settle through their coordinator. See Settlements for combined totals.</p>
+                }
                 <p class="muted">
-                  Positive = receives money. Negative = owes money. Only confirmed settlements
-                  change balances.
+                  “To receive” means others owe this person. “To pay” means this person owes others.
+                  Only confirmed settlements change balances.
                 </p>
                 @for (b of balances(); track b.id) {
                   <div class="transaction-row">
@@ -577,75 +740,148 @@
                     <div class="row-main">
                       <strong>{{ label(b.id) }}</strong
                       ><small
-                        >Paid {{ amount(b.paid, tripCurrency()) }} · Share
-                        {{ amount(b.owed, tripCurrency()) }}</small
+                        >@if (b.id === trip.id) {
+                          Available {{ amount(fundCash(),tripCurrency()) }}
+                        } @else {
+                        Paid {{ amount(b.paid, tripCurrency()) }} · Share
+                        {{ amount(b.owed, tripCurrency()) }} }</small
                       >
                     </div>
                     <strong [class.positive]="b.net >= 0" [class.expense-color]="b.net < 0">{{
-                      amount(b.net, tripCurrency())
+                      balanceSentence(b.net)
                     }}</strong>
                   </div>
                 }
               </section>
-              <section class="card">
-                <h2>A simpler way to settle</h2>
-                <p class="muted">Deterministic reduced transfers based on current balances.</p>
-                @for (t of suggestions(); track t.from + t.to) {
-                  <div class="settlement-suggestion">
-                    <strong>{{ label(t.from) }} → {{ label(t.to) }}</strong>
-                    <div>{{ amount(t.amount, tripCurrency()) }}</div>
-                    <button
-                      class="small"
-                      [disabled]="settlementExists(t)"
-                      (click)="recordSettlement(t)"
-                    >
-                      {{ settlementExists(t) ? 'Settlement already pending' : 'Record as Pending' }}
-                    </button>
-                  </div>
-                } @empty {
-                  <div class="empty compact">
-                    <h3>All square.</h3>
-                    <p>No outstanding balances.</p>
-                  </div>
-                }
-              </section>
+              <ng-container *ngTemplateOutlet="paymentSuggestions" />
             </div>
           }
           @if (tripTab() === 'expenses') {
-            <section class="card">
-              @for (e of tripRows('expense'); track e.id) {
+            <details class="card" (toggle)="$any($event.target).open && configureFund()">
+              <summary>Trip fund · {{ amount(fundCash(), tripCurrency()) }} available</summary>
+              <p>Contributions minus fund payments and refunds. A negative balance needs a top-up.</p>
+              @if (owner()) {
+                <label>Amount per person<input inputmode="decimal" [(ngModel)]="perPerson" /></label>
+                <div class="row-actions">
+                  <button class="small" (click)="savePlan()">Save targets</button>
+                  <button class="small" (click)="fillFund()">Fill for everyone</button>
+                </div>
+                <p>Blank targets follow the rate per person. Fill uses only the outstanding amount. Record actual receipts below.</p>
+                <label>Money held by<select [(ngModel)]="collector">
+                  @for (p of tripRows('participant'); track p.id) {
+                    <option [value]="p.id">{{ groupName(p) }}</option>
+                  }
+                </select></label>
+              }
+              @for (p of tripRows('participant'); track p.id) {
+                <article class="fund-line">
+                  <strong>{{ groupName(p) }} · Holding {{ amount(held(p.id),tripCurrency()) }}</strong>
+                  <small>Target {{ amount(expected(p),tripCurrency()) }} · Net received {{ amount(received(p.id),tripCurrency()) }}</small>
+                  @let due = expected(p)-received(p.id);
+                  <small>{{ due < 0 ? 'Above target' : 'To collect' }} {{ amount(due < 0 ? -due : due,tripCurrency()) }}</small>
+                  @if (owner() && p.body['active'] !== false) {
+                    <div class="form-grid">
+                      <label>Custom target<input inputmode="decimal" placeholder="Use rate" [(ngModel)]="customTargets[p.id]" /></label>
+                      <label>{{ groupName(p) }}<input inputmode="decimal" placeholder="Received now" [disabled]="saving()" [(ngModel)]="deposits[p.id]" /></label>
+                    </div>
+                  }
+                </article>
+              }
+              @if (owner()) {
+                <button class="primary" [disabled]="saving()" (click)="collectFund()">Record money received</button>
+                <h3>Hand over cash from {{ label(collector || defaultHolder()) }}</h3>
+                <label>Transfer to<select [(ngModel)]="destination">
+                  <option value="">Choose a holder</option>
+                  @for (p of activeTripParticipants(); track p.id) {
+                    <option [value]="p.id">{{ groupName(p) }}</option>
+                  }
+                </select></label>
+                <label>Cash handed over<input inputmode="decimal" [(ngModel)]="moveAmount" /></label>
+                <button class="small" (click)="moveCash()">Record handover</button>
+              }
+              @for (move of trip.body['moves'] || []; track $index) {
+                <p>{{ move.date }} · {{ label(move.from) }} → {{ label(move.to) }} · {{ amount(move.amount,tripCurrency()) }}</p>
+              }
+              <p>View contributions and refunds in Settlements.</p>
+            </details>
+            <section class="card trip-expense-list">
+              <div class="filters trip-expense-filters">
+                <label class="search-label"
+                  >Search expenses<input
+                    [(ngModel)]="tripExpenseSearch"
+                    placeholder="Description or notes"
+                /></label>
+                <label
+                  >Paid by<select [(ngModel)]="tripExpensePayer">
+                    <option value="">Everyone</option>
+                    <option [value]="trip.id">Trip fund</option>
+                    @for (p of tripRows('participant'); track p.id) {
+                      <option [value]="p.id">{{ p.body['name'] }}{{ p.body['active'] === false ? ' (removed)' : '' }}</option>
+                    }
+                  </select></label
+                >
+                <label
+                  >Sort<select [(ngModel)]="tripExpenseSort">
+                    <option value="added-newest">Recently added</option>
+                    <option value="added-oldest">First added</option>
+                    <option value="date-newest">Expense date: newest</option>
+                    <option value="date-oldest">Expense date: oldest</option>
+                    <option value="amount-highest">Amount: highest</option>
+                    <option value="amount-lowest">Amount: lowest</option>
+                  </select></label
+                >
+              </div>
+              <details class="more-filters">
+                <summary>Filter by expense date</summary>
+                <div class="form-grid">
+                  <label>From<input type="date" [(ngModel)]="tripExpenseFrom" /></label>
+                  <label>To<input type="date" [(ngModel)]="tripExpenseTo" /></label>
+                </div>
+              </details>
+              @if (tripRows('expense').length) {
+                <div class="trip-expense-count">
+                  Showing {{ tripExpenses().length }} of {{ tripRows('expense').length }} expenses
+                  <button class="small" (click)="clearTripExpenseFilters()">Clear filters</button>
+                </div>
+              }
+              @for (e of tripExpenses(); track e.id) {
                 <div class="transaction-row">
                   <span class="transaction-icon">↗</span>
                   <div class="row-main">
                     <strong>{{ e.body['description'] }}</strong
                     ><small
-                      >{{ e.body['date'] }} · Paid by {{ label(e.body['payerId']) }} ·
-                      {{ e.body['method'] }}
+                      >Expense date {{ e.body['date'] }} · Paid by {{ label(e.body['payerId']) }} @if(e.body['payerId']===trip.id){ via {{ label(e.body['holderId'] || defaultHolder()) }} } ·
+                      {{ splitDescription(e.body['method']) }}
                       @if (pending(e.id)) {
                         · Pending
                       }
                     </small>
-                    <details>
-                      <summary>Split details</summary>
-                      @for (p of e.body['allocations']; track p.participantId) {
-                        <div class="split-detail">
-                          {{ label(p.participantId) }}
-                          <strong>{{ amount(p.amount, tripCurrency()) }}</strong>
-                        </div>
+                    <small class="expense-added"
+                      >Added {{ e.createdAt || e.updatedAt | date: 'd MMM y, h:mm a' }}
+                      @if (pending(e.id)) {
+                        · waiting to sync
                       }
-                    </details>
+                    </small>
                   </div>
                   <strong>{{ amount(e.body['amount'], tripCurrency()) }}</strong>
                   <div class="row-actions">
                     <button class="small" (click)="open('expense', e)">Edit</button
                     ><button class="small danger-text" (click)="remove(e)">Delete</button>
                   </div>
+                  <mm-expense-shares [expense]="e.body" [tripId]="trip.id"
+                    [ownerId]="defaultHolder()" [names]="participantNames()" />
                 </div>
               } @empty {
                 <div class="empty">
-                  <h3>The first shared memory.</h3>
-                  <p>Add an expense to start splitting fairly.</p>
-                  <button (click)="open('expense')">Add expense</button>
+                  @if (tripRows('expense').length) {
+                    <h3>No matching expenses.</h3>
+                    <p>Try another search, payer, or expense date.</p>
+                    <button (click)="clearTripExpenseFilters()">Clear filters</button>
+                  } @else {
+                    <h3>The first shared memory.</h3>
+                    <p>Add an expense to start splitting fairly.</p>
+                    <button (click)="open('expense')">Add expense</button>
+                  }
                 </div>
               }
             </section>
@@ -656,48 +892,50 @@
                 <div>
                   <h2>The people in your group</h2>
                   <p>
-                    A named participant is for calculations. Only linked members have app access.
+                    Add someone by name even if they do not use MoneyMate. Any trip member can manage
+                    an unlinked person. Only invited, linked accounts can open this trip.
                   </p>
                 </div>
-                @if (owner()) {
-                  <button (click)="open('participant')">＋ Add participant</button>
-                }
-              </div>
-              @if (invitation) {
-                <div class="invite-result">
-                  <label
-                    >Single-use invitation · expires in 24 hours<input
-                      readonly
-                      [value]="invitation" /></label
-                  ><button (click)="shareInvitation()">Share invitation</button>
+                <div class="row-actions">
+                  @if (owner()) {
+                    <button [disabled]="inviteBusy || !s.authenticated()" (click)="invite()">
+                      Invite someone ↗</button>
+                  }
+                  <button (click)="open('participant')">＋ Add person by name</button>
                 </div>
-              }
+              </div>
               @for (p of tripRows('participant'); track p.id) {
                 <div class="transaction-row">
                   <span class="avatar">{{ p.body['name'].charAt(0) }}</span>
                   <div class="row-main">
-                    <strong>{{ p.body['name'] }}</strong
+                    <strong>{{ groupName(p) }}</strong
                     ><small>{{
                       member(p.id)
                         ? member(p.id)!.role + ' · linked account'
-                        : 'Named participant · no app access'
+                        : p.body['active'] === false
+                          ? 'Removed from future splits · history kept'
+                          : 'Named participant · no app access'
                     }}</small>
                   </div>
-                  @if (owner()) {
+                  @if (!member(p.id) || owner()) {
                     <div class="row-actions">
-                      <button class="small" (click)="open('participant', p)">Edit</button>
                       @if (!member(p.id)) {
-                        <button
-                          class="small"
-                          [disabled]="!s.authenticated()"
-                          (click)="invite(p.id)"
-                        >
-                          Invite</button
-                        ><button class="small danger-text" (click)="remove(p)">Delete</button>
-                      } @else if (member(p.id)!.role !== 'OWNER') {
+                        @if (p.body['active'] === false) {
+                          <button class="small" (click)="setParticipantActive(p, true)">Restore</button>
+                        } @else {
+                          <button class="small" (click)="open('participant', p)">Edit person</button>
+                          @if (owner()) {
+                            <button class="small" [disabled]="!s.authenticated()" (click)="invite(p.id)">Invite</button>
+                          }
+                          <button class="small danger-text" (click)="setParticipantActive(p, false)">Remove</button>
+                        }
+                      } @else if (owner() && member(p.id)!.role !== 'OWNER') {
+                        <button class="small" (click)="open('participant', p)">Edit person</button>
                         <button class="small danger-text" (click)="revoke(member(p.id)!.userId)">
                           Remove access
                         </button>
+                      } @else if (owner()) {
+                        <button class="small" (click)="open('participant', p)">Edit person</button>
                       }
                     </div>
                   }
@@ -706,6 +944,94 @@
             </section>
           }
           @if (tripTab() === 'settlements') {
+            <section class="card families">
+              <div class="section-heading">
+                <h2>Settlement families</h2>
+                @if (owner() && !familyDraft) {
+                  <button class="primary" (click)="startFamilies(true)" [disabled]="activeTripParticipants().length<2">Add family</button>
+                  @if (families().length) {
+                    <button class="small" (click)="startFamilies()">Edit families</button>
+                  }
+                }
+              </div>
+              <p class="muted">Combine balances so only the coordinator pays or receives money outside the family. Guests already count with their participant.</p>
+              @if (owner() && activeTripParticipants().length < 2) {<p>Add two or more people under Participants to start a family.</p>}
+              @if (familyMessage()) {<p role="status">{{ familyMessage() }}</p>}
+              @for (f of families();track f.coordinatorId) {
+                <details class="family-box">
+                  <summary>{{ f.name }} · {{ balanceSentence(familyView().grouped.get(f.coordinatorId) || 0) }}</summary>
+                  <p>Coordinator · {{ label(f.coordinatorId) }}</p>
+                  @for (id of f.members;track id) {
+                    <div class="family-line">
+                      <span>{{ familyPerson(id) }} @if(id === f.coordinatorId){ · Coordinator }</span>
+                      <strong>{{ balanceSentence(participantNet(id)) }}</strong>
+                    </div>
+                  }
+                  <small>Individual balances explain the family total. No payments are requested within this family.</small>
+                </details>
+              } @empty {
+                <p>No families yet. Everyone settles individually.</p>
+              }
+              @if (familyDraft && owner()) {
+                <div class="family-editor">
+                  <h3>Who settles together?</h3>
+                  <p>Applies to all outstanding balances in this trip. Expense shares and recorded payments stay on the original people.</p>
+                  @for (f of familyDraft;track f;let index=$index) {
+                    <fieldset class="family-box">
+                      <legend>{{ f.name || 'New family' }}</legend>
+                      <label>Family name<input maxlength="60" [(ngModel)]="f.name" placeholder="e.g. Barve family" /></label>
+                      <div class="family-roster">
+                        @for (p of activeTripParticipants();track p.id) {
+                          @let used = inAnotherFamily(f,p.id);
+                          <label class="checkbox-label">
+                            <input type="checkbox" [checked]="f.members.includes(p.id)" [disabled]="used"
+                              (change)="toggleFamily(f,p.id,$any($event.target).checked)" />
+                            {{ groupName(p) }} @if(used){ · Already grouped }
+                          </label>
+                        }
+                      </div>
+                      <label>Coordinator<select [(ngModel)]="f.coordinatorId">
+                        @for (id of f.members;track id) {<option [value]="id">{{ label(id) }}</option>}
+                      </select></label>
+                      <button class="small danger-text" (click)="familyDraft.splice(index,1)">Dissolve family</button>
+                    </fieldset>
+                  }
+                  <button class="small" (click)="addFamily()" [disabled]="familyDraft.length*2 >= activeTripParticipants().length">Add another family</button>
+                  @let preview = familyPreview();
+                  <h3>Review settlement changes</h3>
+                  <p class="muted">The coordinator handles the family total. The trip fund stays separate.</p>
+                  @if (preview.error) { <p class="muted">{{ preview.error }}</p> }
+                  @if (preview.plan; as plan) {
+                    @for (f of familyDraft;track f) {
+                      <div class="family-line"><strong>{{ f.name }}</strong><strong>{{ balanceSentence(plan.grouped.get(f.coordinatorId)||0) }}</strong></div>
+                      @for (id of f.members;track id) {
+                        <div class="family-line"><span>{{ familyPerson(id) }}</span><span>{{ balanceSentence(participantNet(id)) }}</span></div>
+                      }
+                    }
+                    <h4>Current payments</h4>
+                    @for (t of suggestions();track t.from+t.to) {
+                      <p>{{ familyLabel(t.from) }} → {{ familyLabel(t.to) }} · {{ amount(t.amount,tripCurrency()) }}</p>
+                    } @empty { <p>All square.</p> }
+                    <h4>After saving</h4>
+                    @for (t of plan.transfers;track t.from+t.to) {
+                      <p>{{ familyLabel(t.from,familyDraft) }} → {{ familyLabel(t.to,familyDraft) }} · {{ amount(t.amount,tripCurrency()) }}</p>
+                    } @empty { <p>No transfers needed.</p> }
+                    @for (row of preview.review;track row.id) {
+                      <p role="alert">{{ row.body['status'] }} · {{ label(row.body['from']) }} → {{ label(row.body['to']) }} · {{ amount(row.body['amount'],tripCurrency()) }} will need review. Check any money already sent before paying again.</p>
+                    }
+                  }
+                  @if (familyNotice()) {<p role="alert">{{ familyNotice() }}</p>}
+                  <div class="row-actions">
+                    <button (click)="familyDraft=null" [disabled]="familyBusy()">Discard edits</button>
+                    <button class="primary" [disabled]="!!preview.error || familyBusy()" (click)="saveFamilies()">Confirm family changes</button>
+                  </div>
+                </div>
+              }
+            </section>
+            @if (!familyDraft) {
+              <ng-container *ngTemplateOutlet="paymentSuggestions" />
+            }
+
             <section class="card">
               <h2>Settlement history</h2>
               <p class="muted">
@@ -718,6 +1044,9 @@
                     <strong>{{ label(e.body['from']) }} → {{ label(e.body['to']) }}</strong
                     ><small
                       >{{ e.body['status'] }}
+                      @if (stale(e)) {
+                        · Review required. {{ familyView().valid(e.body) ? 'Check the updated groups before proceeding.' : 'Contact the owner to reconcile or cancel this transfer before recording a replacement.' }}
+                      }
                       @if (pending(e.id)) {
                         · Pending sync
                       }
@@ -726,10 +1055,10 @@
                   <strong>{{ amount(e.body['amount'], tripCurrency()) }}</strong>
                   <div class="row-actions">
                     @if (e.body['status'] === 'Pending' && canStatus(e, 'Paid')) {
-                      <button class="small" (click)="settlementStatus(e, 'Paid')">Mark Paid</button>
+                      <button class="small" [disabled]="stale(e) && !familyView().valid(e.body)" (click)="settlementStatus(e, 'Paid')">Mark Paid</button>
                     }
                     @if (e.body['status'] === 'Paid' && canStatus(e, 'Confirmed')) {
-                      <button class="small" (click)="settlementStatus(e, 'Confirmed')">
+                      <button class="small" [disabled]="stale(e) && !familyView().valid(e.body)" (click)="settlementStatus(e, 'Confirmed')">
                         Confirm receipt
                       </button>
                     }
@@ -745,7 +1074,7 @@
                 </div>
               } @empty {
                 <div class="empty">
-                  <p>Use a suggestion in Overview to record a pending settlement.</p>
+                  <p>Use a suggestion above to record a pending settlement.</p>
                 </div>
               }
             </section>
@@ -828,8 +1157,6 @@
           <section class="card">
             <h2>Connection & synchronization</h2>
             <dl>
-              <dt>API endpoint</dt>
-              <dd class="wrap">{{ s.apiUrl() || 'Not configured' }}</dd>
               <dt>Status</dt>
               <dd>{{ s.state() }}</dd>
               <dt>Last successful sync</dt>
@@ -838,16 +1165,6 @@
               <dd>{{ s.pending().length }}</dd>
             </dl>
             <button class="primary" (click)="s.sync()" [disabled]="s.busy()">↻ Sync Now</button>
-            <details>
-              <summary>Change API endpoint</summary>
-              <label
-                >HTTPS backend origin<input [(ngModel)]="endpoint" [placeholder]="s.apiUrl()"
-              /></label>
-              <p class="muted">
-                Sync pending changes first. Changing servers signs you out and clears this cache.
-              </p>
-              <button (click)="configure()">Save endpoint</button>
-            </details>
           </section>
           <section class="card">
             <h2>Appearance & currency</h2>
@@ -894,6 +1211,64 @@
                 </div>
                 <button class="small" (click)="open('category', c)">Edit</button
                 ><button class="small danger-text" (click)="remove(c)">Delete</button>
+              </div>
+            }
+          </section>
+          <section class="card">
+            <h2>Sign-in & devices</h2>
+            <p>
+              {{
+                s.remembered()
+                  ? 'This device stays signed in until logout or 90 days of inactivity.'
+                  : 'Temporary session. Sign in again to enable device access.'
+              }}
+            </p>
+            <p>
+              Passkeys let your device verify you with Face ID, Touch ID, fingerprint, or its screen
+              lock. MoneyMate never receives your biometric data.
+            </p>
+            <label
+              >Passkey name<input
+                [(ngModel)]="passkeyName"
+                maxlength="80"
+                placeholder="e.g. My iPhone"
+            /></label>
+            <div class="row-actions">
+              <button
+                [disabled]="!passkeySupported || !s.authenticated() || saving()"
+                (click)="addPasskey()"
+              >
+                Add a passkey</button
+              ><button [disabled]="!s.authenticated()" (click)="actionLoadSignInMethods()">
+                Show sign-in methods</button
+              ><button (click)="authOpen = true">Sign in again</button>
+            </div>
+            <small class="muted"
+              >Adding a method requires a password or passkey sign-in within the last five minutes.
+              Your device chooses the available verification method.</small
+            >
+            @for (key of s.passkeys(); track key.id) {
+              <div class="transaction-row">
+                <div class="row-main">
+                  <strong>{{ key.name }}</strong
+                  ><small>Passkey · {{ key.rp_id }}</small>
+                </div>
+                <button class="danger-text" (click)="removeSignInMethod('passkeys', key.id)">
+                  Remove passkey
+                </button>
+              </div>
+            }
+            @for (device of s.devices(); track device.id) {
+              <div class="transaction-row">
+                <div class="row-main">
+                  <strong>{{ device.name }}</strong
+                  ><small
+                    >Remembered device · expires {{ device.expires_at | date: 'mediumDate' }}</small
+                  >
+                </div>
+                <button class="danger-text" (click)="removeSignInMethod('devices', device.id)">
+                  Remove device
+                </button>
               </div>
             }
           </section>
@@ -1142,21 +1517,65 @@
       </p>
     }
     @if (kind === 'participant') {
+      <label>Additional guests (0–99)<input type="number" min="0" max="99" name="guests" placeholder="0" [(ngModel)]="draft['guests']" /></label>
+      @if (trip()!.body['fundRate'] || trip()!.body['targets']?.[reviewId] != null) {
+        <p>Contribution target · {{ amount(trip()!.body['targets']?.[reviewId] ?? ((draft['guests'] || 0) + 1) * trip()!.body['fundRate'],tripCurrency()) }}
+          · Received {{ amount(received(reviewId),tripCurrency()) }}
+          @if (trip()!.body['targets']?.[reviewId] != null) { · Custom total, editable in Trip fund }
+        </p>
+      }
+      <small>{{ 1 + (draft['guests'] || 0) }} people for future equal splits. This person handles the combined balance.</small>
+      @if (historyRows().length) {
+        <label>Include in expenses<select name="scope" [(ngModel)]="scope">
+          <option value="future">Future expenses only</option>
+          <option value="all">All previous expenses</option>
+          <option value="pick">Choose previous expenses</option>
+        </select></label>
+        @if (scope !== 'future') {
+          @let preview = review();
+          <p>Review previous and revised shares. Recorded payments still count.</p>
+          @for (e of historyRows(); track e.id) {
+            <section class="fund-line">
+              <label class="checkbox-label">
+                @if (scope === 'pick') {
+                  <input type="checkbox" [name]="'include-'+e.id" [(ngModel)]="reviewSelected[e.id]" />
+                }
+                {{ e.body['date'] }} · {{ e.body['description'] }} · {{ amount(e.body['amount'],tripCurrency()) }}
+              </label>
+              @if (included(e)) {
+                @if (manual(e)) {
+                  <small>{{ splitDescription(e.body['method']) }} · adjust the group values</small>
+                  @for (id of reviewPeople(e); track id) {
+                    <label>{{ id === reviewId ? draft['name'] || 'New person' : label(id) }}
+                      <input inputmode="decimal" [name]="e.id+id" [ngModel]="adjustments[e.id]?.[id] ?? initialPart(e,id)" (ngModelChange)="updatePart(e,id,$event)" />
+                    </label>
+                  }
+                }
+                <small>{{ preview.labels[e.id] }}</small>
+              }
+            </section>
+          }
+          <strong>Balance changes</strong>
+          @for (line of preview.summary; track $index) { <p>{{ line }}</p> }
+          @if (preview.error) { <small role="alert">{{ preview.error }}</small> }
+        }
+      }
       <p class="muted">
-        This adds a named participant for calculations. App access requires a separate invitation.
+        This person does not need an account or phone. Include them when splitting expenses. Only an invitation can give an account trip access.
       </p>
     }
     @if (kind === 'expense') {
       <div class="form-grid">
         <label
           >Paid by<select name="payer" [(ngModel)]="draft['payerId']" required>
-            @for (p of tripRows('participant'); track p.id) {
+            <option [value]="trip()!.id">Trip fund</option>
+            @for (p of expenseParticipants(); track p.id) {
               <option [value]="p.id">{{ p.body['name'] }}</option>
             }
           </select></label
         ><label
           >Split method<select name="splitMethod" [(ngModel)]="draft['method']">
-            <option value="EQUAL">Equally</option>
+            <option value="EQUAL">Equally per person</option>
             <option value="SELECTED">Selected participants equally</option>
             <option value="EXACT">Exact amounts</option>
             <option value="PERCENT">Percentages</option>
@@ -1164,16 +1583,27 @@
           </select></label
         >
       </div>
+      @if (draft['payerId'] === trip()!.id) {
+        <label>Paid from the fund by<select name="holder" required [(ngModel)]="draft['holderId']">
+          @for (p of expenseParticipants(); track p.id) {
+            <option [value]="p.id">{{ groupName(p) }} · {{ amount(held(p.id),tripCurrency()) }} held</option>
+          }
+        </select></label>
+      }
       <fieldset>
-        <legend>Included participants</legend>
-        @for (p of tripRows('participant'); track p.id) {
-          <div class="split-input">
+        <legend>{{ selectedCount() }} of {{ expenseParticipants().length }} selected</legend>
+        <button type="button" class="small" (click)="selectAllPeople(true)">Select all</button>
+        <button type="button" class="small" (click)="selectAllPeople(false)">Clear all</button>
+        <input type="search" name="participantSearch" placeholder="Find people" [(ngModel)]="searchPeople" />
+        <div style="max-height:32vh;overflow:auto">
+        @for (p of expenseParticipants(); track p.id) {
+          <div class="split-input" [style.display]="groupName(p).toLowerCase().includes(searchPeople.trim().toLowerCase()) ? null : 'none'">
             <label class="checkbox-label"
               ><input
                 type="checkbox"
                 [name]="'selected-' + p.id"
                 [(ngModel)]="selectedParts[p.id]"
-              />{{ p.body['name'] }}</label
+              />{{ groupName(p) }}</label
             >
             @if (['EXACT', 'PERCENT', 'SHARES'].includes(draft['method']) && selectedParts[p.id]) {
               <label class="split-value"
@@ -1192,6 +1622,7 @@
             }
           </div>
         }
+        </div>
       </fieldset>
       <p class="muted">
         Rounding uses integer minor units with deterministic remainder allocation. Exact amounts

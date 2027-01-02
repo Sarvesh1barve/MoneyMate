@@ -21,6 +21,7 @@
     "@angular/router": "^21.2.0",
     "@angular/service-worker": "^21.2.25",
     "idb": "^8.0.3",
+    "pdfjs-dist": "6.5.438",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"
   },

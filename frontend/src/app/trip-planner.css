@@ -1,0 +1,98 @@
+:host {
+  display: block;
+}
+.planning-intro {
+  margin-bottom: 1rem;
+}
+.plan-list {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+}
+.plan-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plan-card h3 {
+  font-size: 1.25rem;
+  margin: 0.5rem 0;
+}
+.plan-time {
+  font-weight: 650;
+}
+.plan-notes {
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
+.plan-links {
+  margin: 1rem 0;
+  gap: 1rem;
+}
+.plan-cancelled {
+  border-style: dashed;
+}
+.ticket-panel {
+  margin-top: 1rem;
+  overflow-wrap: anywhere;
+}
+.ticket-panel input[type='file'] {
+  max-width: 100%;
+}
+
+.ticket-panel .row-main .full-filename,
+.full-filename {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  text-overflow: clip;
+  max-width: 100%;
+}
+.ticket-panel .transaction-row {
+  flex-wrap: wrap;
+  height: auto;
+}
+.ticket-panel .row-main {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.ticket-panel .row-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+@media (max-width: 600px) {
+  .ticket-panel .transaction-row {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .ticket-panel .row-main {
+    flex: auto;
+  }
+  .ticket-panel .row-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.ticket-panel .file-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-height: 44px;
+  padding: 0.65rem 1rem;
+  cursor: pointer;
+}
+.ticket-panel .file-control:focus-within {
+  outline: 2px solid var(--accent);
+}
+.ticket-panel .file-control input[type='file'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+}

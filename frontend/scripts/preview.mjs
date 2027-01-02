@@ -5,6 +5,8 @@ const root = path.resolve('dist/frontend/browser');
 const types = {
   '.html': 'text/html',
   '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
+  '.wasm': 'application/wasm',
   '.css': 'text/css',
   '.json': 'application/json',
   '.webmanifest': 'application/manifest+json',
@@ -24,6 +26,14 @@ http
       if (!url.pathname.startsWith('/MoneyMate/')) {
         res.writeHead(404);
         res.end();
+        return;
+      }
+      if (url.pathname === '/MoneyMate/config.json' && process.env.MM_TEST_PORT) {
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-store',
+        });
+        res.end(JSON.stringify({ appName: 'MoneyMate', apiUrl: `http://localhost:${process.env.MM_TEST_PORT}` }));
         return;
       }
       let file = path.resolve(

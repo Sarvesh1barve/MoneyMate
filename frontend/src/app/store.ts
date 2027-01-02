@@ -1,8 +1,19 @@
 import { Injectable, signal } from '@angular/core';
 import { Cache } from './cache';
-import { Body, Entry, Kind, Member, Pending, Snapshot, User } from './models';
+import {
+  Body,
+  Entry,
+  Kind,
+  Member,
+  Pending,
+  Snapshot,
+  User,
+  TicketFile,
+  SavedTicket,
+} from './models';
 import { validate } from './finance';
 import { replay } from './sync-engine';
+import { DeviceSignIn, passkeyCredential } from './device-signin';
 
 export class RequestError extends Error {
   constructor(
@@ -21,6 +32,8 @@ export class Store {
   readonly pending = signal<Pending[]>([]);
   readonly members = signal<Member[]>([]);
   readonly activity = signal<Body[]>([]);
+  readonly attachments = signal<TicketFile[]>([]);
+  readonly savedTickets = signal<SavedTicket[]>([]);
   readonly lastSync = signal('');
   readonly state = signal('Setting up');
   readonly busy = signal(false);
@@ -28,69 +41,105 @@ export class Store {
   readonly appName = signal('MoneyMate');
   readonly authenticated = signal(false);
   readonly ready = signal(false);
+  readonly remembered = signal(false);
+  readonly authNotice = signal('');
+  readonly devices = signal<any[]>([]);
+  readonly passkeys = signal<any[]>([]);
+  readonly incomingInvite = signal(sessionStorage.getItem('moneymate-invite') || '');
+  readonly joining = signal(false);
+  readonly deviceSignIn = new DeviceSignIn(this.cache, () => this.apiUrl());
   private token = '';
+  private expiresAt = 0;
+  private authEpoch = 0;
+  private renewal?: Promise<boolean>;
   private channel = new BroadcastChannel('moneymate-session');
   constructor() {
+    window.addEventListener('moneymate-storage-blocked', () => {
+      this.state.set('Close other MoneyMate tabs to finish updating');
+      this.authNotice.set(
+        'Close other MoneyMate tabs or installed windows, then reopen this app to finish the offline storage update.',
+      );
+    });
     this.channel.onmessage = (event) => {
       if (event.data?.logout === this.user()?.id) {
+        this.authEpoch++;
         this.token = '';
+        this.remembered.set(false);
         this.authenticated.set(false);
         this.user.set(null);
         this.entries.set([]);
         this.pending.set([]);
         this.members.set([]);
         this.activity.set([]);
+        this.attachments.set([]);
+        this.savedTickets.set([]);
       }
     };
   }
-  async init() {
+  private async loadConfig() {
+    let config: { appName?: string; apiUrl?: string } | undefined;
     try {
-      const config = await fetch('config.json', { cache: 'no-store' }).then((r) => r.json());
-      this.appName.set(config.appName || 'MoneyMate');
-      this.apiUrl.set(localStorage.getItem('moneymate-api') || config.apiUrl || '');
+      const response = await fetch('config.json', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) throw Error('Configuration unavailable');
+      config = await response.json();
+      await this.cache.setMeta('publicConfig', config);
     } catch {
-      this.apiUrl.set(localStorage.getItem('moneymate-api') || '');
+      config = await this.cache.meta('publicConfig');
     }
+    if (config) {
+      this.appName.set(config.appName || 'MoneyMate');
+      this.apiUrl.set(config.apiUrl || '');
+      localStorage.removeItem('moneymate-api');
+    }
+  }
+  async init() {
+    await this.loadConfig();
     this.user.set((await this.cache.meta<User>('lastUser')) || null);
     await this.load();
     this.state.set(this.user() ? 'Offline workspace · sign in to sync' : 'Sign in to begin');
+    try {
+      this.remembered.set(!!(await this.deviceSignIn.read()));
+      if (this.remembered()) await this.restoreSession();
+    } catch (e) {
+      if (e instanceof RequestError && e.status === 0) this.state.set('Server unavailable');
+    }
     this.ready.set(true);
-    window.addEventListener('online', () => void this.sync());
+    if (this.authenticated()) void this.sync();
+    window.addEventListener('online', () => void this.loadConfig().then(() => this.sync()));
     setInterval(() => {
-      if (document.visibilityState === 'visible' && this.token) void this.sync();
+      if (document.visibilityState === 'visible' && (this.token || this.remembered()))
+        void this.sync();
     }, 30000);
   }
-  async configure(value: string) {
-    const url = new URL(value.trim());
+  async request(path: string, method = 'GET', body?: any, renew = true): Promise<any> {
     if (
-      url.protocol !== 'https:' &&
-      !(url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))
+      renew &&
+      this.user() &&
+      this.remembered() &&
+      (!this.token || this.expiresAt < Date.now() + 30000)
     )
-      throw Error('Use HTTPS, or HTTP on localhost for development.');
-    if (url.username || url.password || url.search || url.hash || url.pathname !== '/')
-      throw Error('Enter the API origin only, such as https://your-endpoint.ngrok.app.');
-    if (this.pending().length)
-      throw Error('Sync or resolve pending changes before changing servers.');
-    if (this.user()) await this.logout();
-    this.apiUrl.set(url.origin);
-    localStorage.setItem('moneymate-api', url.origin);
-    this.state.set('Server endpoint saved');
-  }
-  async request(path: string, method = 'GET', body?: any): Promise<any> {
-    if (!this.apiUrl()) throw new RequestError(0, 'Set the backend HTTPS endpoint in Settings.');
+      await this.restoreSession();
+    if (!this.apiUrl())
+      throw new RequestError(
+        0,
+        'Server configuration is unavailable. Try reopening the app when online.',
+      );
     let response: Response;
     try {
       response = await fetch(`${this.apiUrl()}/api${path}`, {
         method,
         headers: {
-          'Content-Type': 'application/json',
+          'Content-Type': body instanceof Blob ? 'application/octet-stream' : 'application/json',
           'ngrok-skip-browser-warning': 'true',
           ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body),
         credentials: 'omit',
         cache: 'no-store',
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(path.includes('/files') ? 60000 : 10000),
       });
     } catch {
       throw new RequestError(
@@ -98,37 +147,180 @@ export class Store {
         'Server unavailable. Check the laptop and ngrok tunnel. Your changes are saved on this device.',
       );
     }
+    if (response.ok && response.headers.get('Content-Type')?.startsWith('application/octet-stream'))
+      return response.blob();
     const data = await response
       .json()
-      .catch(() => ({ message: 'Unexpected server response. Check the API endpoint.' }));
+      .catch(() => ({ message: 'Unexpected server response. Try again later.' }));
+    if (response.status === 401 && renew && this.remembered() && (await this.restoreSession()))
+      return this.request(path, method, body, false);
     if (!response.ok)
       throw new RequestError(response.status, data.message || 'Request failed.', data.detail);
     return data;
   }
-  async login(email: string, password: string, name: string, register: boolean) {
-    const session = await this.request(register ? '/auth/register' : '/auth/login', 'POST', {
-      email,
-      password,
-      name,
-    });
+  async login(email: string, password: string, name: string, register: boolean, remember = false) {
+    const session = await this.request(
+      register ? '/auth/register' : '/auth/login',
+      'POST',
+      {
+        email,
+        password,
+        name,
+      },
+      false,
+    );
+    await this.finishLogin(session, remember);
+  }
+  async requestPasswordReset(email: string) {
+    return this.request('/auth/password-reset/request', 'POST', { email }, false);
+  }
+  async confirmPasswordReset(token: string, password: string) {
+    await this.request('/auth/password-reset/confirm', 'POST', { token, password }, false);
+    this.token = '';
+    this.authenticated.set(false);
+    this.remembered.set(false);
+    await this.deviceSignIn.forget();
+  }
+  private async acceptSession(session: any) {
+    const switching = this.user()?.id !== session.user.id;
     this.token = session.token;
+    this.expiresAt = Date.parse(session.expiresAt);
     this.authenticated.set(true);
     this.user.set(session.user);
     this.entries.set([]);
     this.pending.set([]);
     this.members.set([]);
     this.activity.set([]);
+    if (switching) {
+      this.attachments.set([]);
+      this.savedTickets.set([]);
+    }
     await this.cache.setMeta('lastUser', session.user);
     await this.load();
+  }
+  private async finishLogin(session: any, remember: boolean) {
+    // Publish the workspace after device enrollment so a quick reload can restore it.
+    this.ready.set(false);
+    try {
+      await this.enrollSession(session, remember);
+    } finally {
+      this.ready.set(true);
+    }
     await this.sync();
+  }
+  private async enrollSession(session: any, remember: boolean) {
+    this.authEpoch++;
+    const oldDevice = await this.deviceSignIn.read();
+    await this.deviceSignIn.forget();
+    this.remembered.set(false);
+    await this.acceptSession(session);
+    if (oldDevice && oldDevice.userId === session.user.id) {
+      const oldId = oldDevice.id;
+      await this.request(`/auth/devices/${oldId}`, 'DELETE').catch(() => {});
+    }
+    this.authNotice.set('');
+    if (remember) {
+      try {
+        await this.deviceSignIn.remember(
+          (...args) => this.request(...args),
+          session.user.id,
+          'My browser',
+        );
+        this.remembered.set(true);
+      } catch {
+        this.authNotice.set(
+          'Signed in for this session. Remembered sign-in could not be enabled on this browser.',
+        );
+      }
+    }
+  }
+  async restoreSession(): Promise<boolean> {
+    if (this.renewal) return this.renewal;
+    const epoch = this.authEpoch;
+    this.renewal = (async () => {
+      try {
+        const session = await this.deviceSignIn.restore(
+          (p, m, b) => this.request(p, m, b, false),
+          this.user()?.id,
+        );
+        if (epoch !== this.authEpoch) return false;
+        if (!session) {
+          this.remembered.set(false);
+          return false;
+        }
+        await this.acceptSession(session);
+        this.state.set('Connected');
+        return true;
+      } catch (e) {
+        if (epoch === this.authEpoch && e instanceof RequestError && e.status === 401) {
+          await this.deviceSignIn.forget();
+          this.remembered.set(false);
+          this.token = '';
+          this.authenticated.set(false);
+          this.state.set('Remembered sign-in expired · sign in again');
+          return false;
+        }
+        throw e;
+      } finally {
+        this.renewal = undefined;
+      }
+    })();
+    return this.renewal;
+  }
+  async passkeyLogin(remember: boolean) {
+    const start = await this.request('/auth/passkey/options', 'POST', {}, false);
+    const credential = await passkeyCredential(start.options, false);
+    const session = await this.request(
+      '/auth/passkey/verify',
+      'POST',
+      { challengeId: start.challengeId, credential },
+      false,
+    );
+    await this.finishLogin(session, remember);
+  }
+  async addPasskey(name: string) {
+    const start = await this.request('/auth/passkeys/options', 'POST', {});
+    const credential = await passkeyCredential(start.options, true);
+    await this.request('/auth/passkeys', 'POST', {
+      challengeId: start.challengeId,
+      credential,
+      name: name || 'My passkey',
+    });
+    await this.loadSignInMethods();
+  }
+  async loadSignInMethods() {
+    const [devices, passkeys] = await Promise.all([
+      this.request('/auth/devices'),
+      this.request('/auth/passkeys'),
+    ]);
+    this.devices.set(devices);
+    this.passkeys.set(passkeys);
+  }
+  async removeSignInMethod(kind: 'devices' | 'passkeys', id: string) {
+    await this.request(`/auth/${kind}/${encodeURIComponent(id)}`, 'DELETE');
+    if (kind === 'devices' && (await this.deviceSignIn.read())?.id === id) {
+      await this.deviceSignIn.forget();
+      this.remembered.set(false);
+      this.token = '';
+      this.authenticated.set(false);
+      this.state.set('Device sign-in removed · sign in again');
+      this.devices.set(this.devices().filter((d) => d.id !== id));
+      return;
+    }
+    await this.loadSignInMethods();
   }
   async logout() {
     const user = this.user();
     if (!user) return;
+    this.authEpoch++;
     await navigator.locks.request(`moneymate-sync:${user.id}`, async () => {
       try {
-        await this.request('/auth/logout', 'POST', {});
+        await this.request('/auth/logout', 'POST', {}, false);
       } catch {}
+      await this.deviceSignIn.forget();
+      this.remembered.set(false);
+      this.devices.set([]);
+      this.passkeys.set([]);
       this.token = '';
       this.authenticated.set(false);
       await this.cache.forget(user.id);
@@ -138,6 +330,8 @@ export class Store {
       this.pending.set([]);
       this.members.set([]);
       this.activity.set([]);
+      this.attachments.set([]);
+      this.savedTickets.set([]);
       this.lastSync.set('');
       this.state.set('Signed out · local data cleared');
     });
@@ -145,19 +339,53 @@ export class Store {
   async load() {
     const user = this.user();
     if (!user) return;
-    const [entries, pending, members, activity, lastSync] = await Promise.all([
-      this.cache.records(user.id),
-      this.cache.pending(user.id),
-      this.cache.meta<Member[]>(`members:${user.id}`),
-      this.cache.meta<Body[]>(`activity:${user.id}`),
-      this.cache.meta<string>(`lastSync:${user.id}`),
-    ]);
+    const [entries, pending, members, activity, lastSync, attachments, savedTickets] =
+      await Promise.all([
+        this.cache.records(user.id),
+        this.cache.pending(user.id),
+        this.cache.meta<Member[]>(`members:${user.id}`),
+        this.cache.meta<Body[]>(`activity:${user.id}`),
+        this.cache.meta<string>(`lastSync:${user.id}`),
+        this.cache.meta<TicketFile[]>(`attachments:${user.id}`),
+        this.cache.savedTickets(user.id),
+      ]);
     if (this.user()?.id !== user.id) return;
     this.entries.set(entries);
     this.pending.set(pending);
     this.members.set(members || []);
     this.activity.set(activity || []);
     this.lastSync.set(lastSync || '');
+    this.attachments.set(attachments || []);
+    this.savedTickets.set(savedTickets);
+  }
+  async saveTicketOffline(file: TicketFile) {
+    const user = this.user();
+    if (!user) throw Error('Sign in before saving tickets.');
+    const epoch = this.authEpoch;
+    const blob: Blob = await this.request(
+      `/trips/${file.tripId}/plans/${file.planId}/files/${file.id}`,
+    );
+    if (this.user()?.id !== user.id || epoch !== this.authEpoch) return;
+    try {
+      await this.cache.saveTicket(user.id, file, blob);
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'QuotaExceededError')
+        throw Error(
+          'Device storage is full. Remove an offline copy or free space, then try again. This ticket has not been saved offline.',
+        );
+      throw e;
+    }
+    await this.load();
+    // Best effort: browsers decide whether to grant persistent storage.
+    try {
+      await navigator.storage?.persist?.();
+    } catch {}
+  }
+  async removeOfflineTicket(id: string) {
+    const user = this.user();
+    if (!user) return;
+    await this.cache.removeTicket(user.id, id);
+    await this.load();
   }
   async save(
     kind: Kind,
@@ -169,6 +397,7 @@ export class Store {
     const user = this.user();
     if (!user) throw Error('Sign in before creating your workspace.');
     validate(kind, body);
+    const now = new Date().toISOString();
     const entry: Entry = {
       id: existing?.id || crypto.randomUUID(),
       kind,
@@ -177,13 +406,47 @@ export class Store {
       version: existing?.version || 0,
       deleted: false,
       body: structuredClone(body),
-      updatedAt: new Date().toISOString(),
+      createdAt: existing?.createdAt || existing?.updatedAt || now,
+      updatedAt: now,
     };
     await this.cache.save(user, entry);
     await this.load();
     this.state.set('Pending changes');
     if (startSync) void this.sync();
     return entry;
+  }
+  async saveReceipts(trip: Entry, plan: Body | null, receipts: Body[]) {
+    const user = this.user();
+    if (!user) throw Error('Sign in before recording money.');
+    const timestamp = new Date().toISOString();
+    const entries: Entry[] = receipts.map((body) => ({
+      id: crypto.randomUUID(),
+      kind: 'settlement',
+      tripId: trip.id,
+      ownerId: user.id,
+      version: 0,
+      deleted: false,
+      body,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    }));
+    if (plan) entries.unshift({ ...trip, body: plan });
+    await this.persistGroup(entries);
+  }
+  async saveReview(person: Entry, expenses: Entry[]) {
+    await this.persistGroup([person, ...expenses]);
+  }
+  private async persistGroup(rows: Entry[]) {
+    const user = this.user();
+    if (!user) throw Error('Sign in again.');
+
+    for (const row of rows) {
+      validate(row.kind, row.body);
+      row.updatedAt = new Date().toISOString();
+    }
+    await this.cache.saveBatch(user, rows);
+    await this.load();
+    void this.sync();
   }
   async remove(entry: Entry) {
     const user = this.user();
@@ -195,6 +458,14 @@ export class Store {
   }
   async sync() {
     if (this.busy() || !this.user()) return;
+    if (!this.token && this.remembered()) {
+      try {
+        await this.restoreSession();
+      } catch {
+        this.state.set('Server unavailable');
+        return;
+      }
+    }
     if (!this.token) {
       this.state.set(
         this.pending().length
@@ -255,10 +526,11 @@ export class Store {
     await this.sync();
   }
   async join(token: string) {
-    await this.request('/invitations/join', 'POST', { token });
+    const result = await this.request('/invitations/join', 'POST', { token });
     await this.sync();
+    return result.tripId as string;
   }
-  async invite(trip: string, participant: string) {
+  async invite(trip: string, participant: string | null = null) {
     return this.request(`/trips/${trip}/invitations`, 'POST', { participantId: participant });
   }
   async revoke(trip: string, user: string) {
