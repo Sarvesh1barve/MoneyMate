@@ -1,3 +1,4 @@
+import { Family, familyPlan, familyError } from './families';
 import { ExpenseShares } from './expense-shares';
 import { Choice } from './choice';
 import { Component, ElementRef, ViewChild, computed, effect, inject, signal } from '@angular/core';
@@ -368,8 +369,93 @@ export class Workspace {
   balances() {
     return this.trip() ? finance.tripBalances(this.s.entries(), this.trip()!.id) : [];
   }
+  readonly families = computed<Family[]>(() => this.trip()?.body['families'] || []);
+  readonly familyView = computed(() => familyPlan(this.balances(), this.families()));
+  readonly openPayments = computed(() =>
+    this.tripRows('settlement').filter((e) => ['Pending', 'Paid'].includes(e.body['status'])),
+  );
+  familyDraft: Family[] | null = null;
+  editingTrip?: Entry;
+  familyBusy = signal(false);
+  familyNotice = signal('');
+  familyMessage = signal('');
+  startFamilies(add = false) {
+    this.editingTrip = this.trip();
+    this.familyDraft = structuredClone(this.families());
+    this.familyNotice.set('');
+    this.familyMessage.set('');
+    if (add) this.addFamily();
+  }
+  addFamily() {
+    this.familyDraft!.push({ name: '', coordinatorId: '', members: [] });
+  }
+  inAnotherFamily(group: Family, id: string) {
+    return this.familyDraft!.some((f) => f !== group && f.members.includes(id));
+  }
+  toggleFamily(group: Family, id: string, checked: boolean) {
+    if (checked) group.members.push(id);
+    else group.members = group.members.filter((p) => p !== id);
+    if (!group.members.includes(group.coordinatorId)) group.coordinatorId = group.members[0] || '';
+  }
+  familyPreview() {
+    const draft = this.familyDraft!;
+    const error = familyError(draft, this.activeTripParticipants());
+    if (error) return { error, plan: null, review: [] };
+    const plan = familyPlan(this.balances(), draft);
+    return { error: '', plan, review: this.openPayments().filter((e) => plan.review(e.body)) };
+  }
+  async saveFamilies() {
+    const trip = this.editingTrip,
+      draft = this.familyDraft;
+    if (!trip || !draft || !this.owner() || this.familyBusy()) return;
+    this.familyBusy.set(true);
+    this.familyNotice.set('');
+    try {
+      if (this.trip()?.id !== trip.id || this.trip()?.version !== trip.version)
+        throw Error('The trip changed. Close the editor and review it again.');
+      const preview = this.familyPreview();
+      if (preview.error) throw Error(preview.error);
+      const families = draft.map((f) => ({ ...f, name: f.name.trim() }));
+      await this.s.save('trip', { ...trip.body, families }, null, trip);
+      this.familyDraft = null;
+      this.familyMessage.set('Families saved. Wait for Synced before paying.');
+    } catch (e) {
+      this.familyNotice.set((e as Error).message);
+    } finally {
+      this.familyBusy.set(false);
+    }
+  }
+  readonly individualNet = computed(() => new Map(this.balances().map((b) => [b.id, b.net])));
+  participantNet(id: string) {
+    return this.individualNet().get(id) || 0;
+  }
+  readonly familyNames = computed(
+    () =>
+      new Map(this.tripRows('participant').map((person) => [person.id, this.groupName(person)])),
+  );
+  familyPerson(id: string) {
+    return this.familyNames().get(id) || this.label(id);
+  }
+  familyLabel(id: string, groups = this.families()) {
+    const family = groups.find((f) => f.coordinatorId === id);
+    return family ? family.name + ' (' + this.label(id) + ')' : this.label(id);
+  }
   suggestions() {
-    return finance.settlements(this.balances());
+    return this.familyView().transfers;
+  }
+  readonly reviewRequired = computed(() => this.openPayments().some((e) => this.stale(e)));
+  stale(e: Entry) {
+    return this.familyView().review(e.body);
+  }
+  overlaps(t: Transfer) {
+    return this.openPayments().some(
+      (e) =>
+        this.stale(e) &&
+        [e.body['from'], e.body['to']].some((id) => {
+          const holder = this.familyView().byMember.get(id)?.coordinatorId || id;
+          return holder === t.from || holder === t.to;
+        }),
+    );
   }
   balanceSentence(net: number) {
     if (net > 0) return `${this.amount(net, this.tripCurrency())} to receive`;
@@ -734,6 +820,10 @@ export class Workspace {
       void this.action(() => this.s.remove(entry), 'Deleted.');
   }
   setParticipantActive(entry: Entry, active: boolean) {
+    if (!active && this.familyView().byMember.has(entry.id)) {
+      this.notice.set('Remove this person from their family in Settlements first.');
+      return;
+    }
     const verb = active ? 'Restore' : 'Remove';
     const detail = active
       ? 'Restore this person to future splits?'
@@ -757,6 +847,8 @@ export class Workspace {
     this.notice.set('Copied to clipboard.');
   }
   selectTrip(id: string) {
+    this.familyDraft = null;
+    this.familyMessage.set('');
     this.collector = '';
     this.customTargets = {};
     this.deposits = {};
@@ -811,12 +903,14 @@ export class Workspace {
       await this.action(() => this.s.revoke(this.trip()!.id, user), 'Member access revoked.');
   }
   async recordSettlement(t: Transfer) {
+    if (this.settlementExists(t) || this.overlaps(t)) return;
     await this.action(
       () =>
         this.s.save(
           'settlement',
           {
             ...t,
+            familyRoute: this.familyView().route(t.from, t.to),
             currency: this.tripCurrency(),
             status: 'Pending',
             holderId: this.collector || this.defaultHolder(),
@@ -827,8 +921,25 @@ export class Workspace {
     );
   }
   async settlementStatus(e: Entry, status: string) {
+    const body = { ...e.body, status };
+    if (status !== 'Cancelled' && this.stale(e)) {
+      if (!this.familyView().valid(e.body)) return;
+      if (
+        !confirm(
+          'The family changed. Review this payment before continuing: ' +
+            this.familyLabel(e.body['from']) +
+            ' → ' +
+            this.familyLabel(e.body['to']) +
+            ' · ' +
+            this.amount(e.body['amount'], this.tripCurrency()) +
+            '. Continue?',
+        )
+      )
+        return;
+      Object.assign(body, { familyRoute: this.familyView().route(e.body['from'], e.body['to']) });
+    }
     await this.action(
-      () => this.s.save('settlement', { ...e.body, status }, e.tripId, e),
+      () => this.s.save('settlement', body, e.tripId, e),
       `Settlement saved as ${status}.`,
     );
   }
@@ -847,15 +958,16 @@ export class Workspace {
     );
   }
   summary() {
-    const text = `${this.trip()!.body['name']} · ${this.s.appName()}\n${this.balances()
-      .map(
-        (b) =>
-          `${this.label(b.id)}: paid ${this.amount(b.paid, this.tripCurrency())}, share ${this.amount(b.owed, this.tripCurrency())}, net ${this.amount(b.net, this.tripCurrency())}`,
+    const text = `${this.trip()!.body['name']} · ${this.s.appName()}\n${this.familyView()
+      .totals.map(
+        (b) => `${this.familyLabel(b.id)}: net ${this.amount(b.net, this.tripCurrency())}`,
       )
-      .join('\n')}\nSuggested settlements:\n${this.suggestions()
+      .join(
+        '\n',
+      )}\nSuggested settlements:${this.reviewRequired() ? ' Review outstanding payments before paying.' : ''}\n${this.suggestions()
       .map(
         (t) =>
-          `${this.label(t.from)} → ${this.label(t.to)}: ${this.amount(t.amount, this.tripCurrency())}`,
+          `${this.familyLabel(t.from)} → ${this.familyLabel(t.to)}: ${this.amount(t.amount, this.tripCurrency())}`,
       )
       .join('\n')}\nThis summary does not grant access to the trip.`;
     void this.action(() => this.share(text));

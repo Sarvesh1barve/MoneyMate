@@ -65,3 +65,17 @@ IndexedDB schema version 2 retains all existing records/outbox data and adds sep
 Normal snapshot reconciliation removes cached ticket bytes absent from the authorized file manifest. Local plan/trip deletion, server file deletion and logout also purge the relevant bytes. Offline revocation cannot be learned before successful sync. Metadata and byte stores are separate so ordinary refreshes do not load all PDF/image bytes into memory. No local encryption/authentication is claimed. Browser storage eviction and user-cleared data remain possible despite a best-effort persistent-storage request.
 
 A self-hosted PDF.js renderer reads Blob bytes into a worker and renders pages to a bounded canvas; images use Blob URLs. The viewer does not enable PDF scripting or external annotation links. PDF code, workers, fonts and decoding assets are precached with the PWA shell under `/MoneyMate/`; private files stay in per-user IndexedDB, never service-worker caches. The public runtime config is retained in IndexedDB for offline startup/remembered sign-in recovery; it contains no credentials. Auth tokens remain memory-only.
+
+
+### Family settlements
+
+The owner edits the roster as one versioned trip update under the shared trip lock.
+The server enforces active trip membership for each named participant, disjoint
+families and one coordinator per family. A coordinator gets no account privileges.
+Suggestions and payment limits sum personal nets by coordinator after confirmed
+transfers. The fund retains its trip UUID. Confirmed money stays on the original
+payer and recipient IDs. Guests have no separate ledger row. Pending and Paid
+records use the sorted participant UUIDs of both endpoint families as a roster
+snapshot. The server checks the current coordinators, snapshot and outstanding
+amount before grouped status advances. Cancellation follows the original status
+permissions. Older transfers without a snapshot are treated as individual.

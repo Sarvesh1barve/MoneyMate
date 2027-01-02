@@ -1626,3 +1626,16 @@ dialog.choice-panel[open] {display:flex;flex-direction:column;gap:.45rem}
 .choice-list button[hidden]{display:none}
 .choice-list button:hover,.choice-list button:focus-visible,.choice-list button[aria-pressed=true]{background:var(--soft);color:var(--accent)}
 .choice-list button[aria-pressed=true]::before{content:'✓  ';font-weight:700}
+
+.families, .family-editor {display:grid; gap:.8rem;overflow-wrap:anywhere}
+.family-box {background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:.9rem;margin:0;min-width:0}
+.family-box summary {cursor:pointer;font-weight:700}
+.family-box legend {font-weight:700;max-width:100%;overflow-wrap:anywhere}
+.family-box label {margin-bottom:.55rem}
+.family-line {display:flex;flex-wrap:wrap;justify-content:space-between;gap:.45rem;padding:.55rem 0;border-bottom:1px solid var(--line)}
+.family-roster {max-height:32dvh;overflow:auto;padding:.35rem}
+.family-roster label {display:flex;align-items:center;gap:.6rem;min-height:38px}
+.family-roster input {flex:none;width:1.15rem;height:1.15rem;accent-color:var(--accent)}
+.families .section-heading {flex-wrap:wrap}
+.family-editor [role=alert] {color:var(--danger)}
+.families, .families > *, .settlement-suggestion {min-width:0;overflow-wrap:anywhere}

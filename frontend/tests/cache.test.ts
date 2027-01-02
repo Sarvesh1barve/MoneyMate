@@ -105,3 +105,30 @@ test('snapshot keeps tombstones and never overwrites pending edits', async () =>
   });
   assert.equal((await cache.records(user.id))[0].deleted, true);
 });
+
+test('a stale owner editor cannot overwrite a family change from another tab', async () => {
+  const name = crypto.randomUUID();
+  const first = new Cache(name),
+    second = new Cache(name);
+  const trip: Entry = {
+    ...entry(),
+    kind: 'trip',
+    body: { name: 'Trip', ownerParticipantId: 'coordinator', ownerName: 'Alice' },
+  };
+  await first.save(user, trip);
+  const versionOne = { ...trip, version: 1 };
+  const families = [
+    { name: 'Home', members: ['coordinator', 'guest'], coordinatorId: 'coordinator' },
+  ];
+  await second.save(user, { ...versionOne, body: { ...trip.body, families } });
+  await assert.rejects(
+    first.save(user, { ...versionOne, body: { ...trip.body, name: 'Updated trip' } }),
+    /changed/,
+  );
+  assert.equal((await first.pending(user.id)).length, 2);
+  assert.deepEqual(
+    (await first.records(user.id)).find((r) => r.id === trip.id)?.body['families'],
+    families,
+  );
+  await first.forget(user.id);
+});

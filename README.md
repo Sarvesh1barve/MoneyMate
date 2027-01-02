@@ -270,3 +270,23 @@ Check sync status for conflicts before settling.
 
 Preview a PDF, PNG or JPEG directly from Ticket files. Save offline before travel to reopen it
 without a connection. File details show the full uploaded name including its extension.
+
+
+## Settle as a family
+
+Go to **Trips → Settlements → Add family** as the trip owner. Choose two or more
+active participants, name the family and select a coordinator. Guests (+1, +2 and
+so on) already count in their participant’s share. Give each participant at most
+one family per trip. Named participants can coordinate, with the owner recording
+payment status on their behalf.
+
+Review current and proposed payments before confirming. Family totals include
+earlier unpaid expenses. If Asha is owed ₹800 and Ravi owes ₹500, their family
+receives ₹300 through its coordinator. Expand a family to see its members.
+Use **Edit families** to change the coordinator, move members or dissolve a family.
+To move someone, deselect them from their old family first.
+
+Check **Settlement history** for flagged Pending or Paid transfers. Reconcile money
+already sent before cancelling or replacing a transfer. Confirmed payments remain
+on the people who made and received them, including after a family is dissolved.
+Only confirmed payments change balances. The trip fund is a separate account.

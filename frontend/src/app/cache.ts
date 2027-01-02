@@ -140,10 +140,13 @@ export class Cache {
       tx = db.transaction(['records', 'outbox', 'meta', 'tickets', 'ticketBytes'], 'readwrite');
     for (const entry of entries) {
       const previous = await tx.objectStore('records').get([user.id, entry.id]);
-      if (entries.length > 1 && entry.version !== (previous?.entry.version || 0)) {
+      if (
+        (entries.length > 1 || entry.kind === 'trip') &&
+        entry.version !== (previous?.entry.version || 0)
+      ) {
         tx.abort();
         await tx.done.catch(() => {});
-        throw Error('Records changed. Reopen the form and review the split.');
+        throw Error('Records changed. Reopen the editor and review the current values.');
       }
       const baseVersion = previous?.entry.version || 0;
       const operation: Operation = {

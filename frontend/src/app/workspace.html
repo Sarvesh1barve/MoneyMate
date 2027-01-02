@@ -654,17 +654,19 @@
                 <span class="eyebrow">AT A GLANCE</span>
                 <h2>Who pays whom</h2>
                 <p>Based on all expenses and confirmed settlements in this trip.</p>
+                @if (reviewRequired()) {<small>Review outstanding payments in Settlements before paying.</small>}
+                @if (families().length) { <small>Family payments go through each coordinator. See Settlements for details.</small> }
               </div>
             </div>
             @for (transfer of suggestions(); track transfer.from + transfer.to) {
               <div class="payment-line">
                 <span
-                  ><strong>{{ label(transfer.from) }}</strong> pays
-                  <strong>{{ label(transfer.to) }}</strong></span
+                  ><strong>{{ familyLabel(transfer.from) }}</strong> pays
+                  <strong>{{ familyLabel(transfer.to) }}</strong></span
                 ><strong>{{ amount(transfer.amount, tripCurrency()) }}</strong>
               </div>
             } @empty {
-              <p class="muted">Everyone is settled up. Add an expense to see who should pay.</p>
+              <p class="muted">{{ reviewRequired() ? 'Review earlier transfers in Settlements.' : 'No transfers needed.' }}</p>
             }
             <small class="muted"
               >These are suggested payments. Sharing a summary or opening a payment app does not
@@ -689,10 +691,45 @@
           @if (tripTab() === 'planning') {
             <mm-trip-planner [tripId]="trip.id" />
           }
+          <ng-template #paymentSuggestions>
+              <section class="card">
+                <h2>A simpler way to settle</h2>
+                @if (reviewRequired()) {<p role="alert">Review earlier transfers under Settlements before making another payment.</p>}
+                <p class="muted">Only confirmed payments change the totals. A coordinator settles for the whole family.</p>
+                @for (t of suggestions(); track t.from + t.to) {
+                  <div class="settlement-suggestion">
+                    <strong>{{ familyLabel(t.from) }} → {{ familyLabel(t.to) }}</strong>
+                    <div>
+                      {{ familyLabel(t.from) }} pays {{ familyLabel(t.to) }}
+                      {{ amount(t.amount, tripCurrency()) }}
+                    </div>
+                    <button
+                      class="small"
+                      [disabled]="settlementExists(t) || overlaps(t)"
+                      (click)="recordSettlement(t)"
+                    >
+                      {{ overlaps(t) ? 'Review earlier payment first' : settlementExists(t) ? 'Settlement already pending' : 'Record as Pending' }}
+                    </button>
+                  </div>
+                } @empty {
+                  <div class="empty compact">
+                    @if (reviewRequired()) {
+                      <p>No new transfers suggested. Resolve the flagged payments before closing the trip.</p>
+                    } @else {
+                      <h3>All square.</h3>
+                      <p>No outstanding balances.</p>
+                    }
+                  </div>
+                }
+              </section>
+          </ng-template>
           @if (tripTab() === 'overview') {
             <div class="dashboard-grid">
               <section class="card">
-                <h2>Everyone’s balance</h2>
+                <h2>Individual balances</h2>
+                @if (families().length) {
+                  <p>Family members settle through their coordinator. See Settlements for combined totals.</p>
+                }
                 <p class="muted">
                   “To receive” means others owe this person. “To pay” means this person owes others.
                   Only confirmed settlements change balances.
@@ -716,31 +753,7 @@
                   </div>
                 }
               </section>
-              <section class="card">
-                <h2>A simpler way to settle</h2>
-                <p class="muted">Deterministic reduced transfers based on current balances.</p>
-                @for (t of suggestions(); track t.from + t.to) {
-                  <div class="settlement-suggestion">
-                    <strong>{{ label(t.from) }} → {{ label(t.to) }}</strong>
-                    <div>
-                      {{ label(t.from) }} pays {{ label(t.to) }}
-                      {{ amount(t.amount, tripCurrency()) }}
-                    </div>
-                    <button
-                      class="small"
-                      [disabled]="settlementExists(t)"
-                      (click)="recordSettlement(t)"
-                    >
-                      {{ settlementExists(t) ? 'Settlement already pending' : 'Record as Pending' }}
-                    </button>
-                  </div>
-                } @empty {
-                  <div class="empty compact">
-                    <h3>All square.</h3>
-                    <p>No outstanding balances.</p>
-                  </div>
-                }
-              </section>
+              <ng-container *ngTemplateOutlet="paymentSuggestions" />
             </div>
           }
           @if (tripTab() === 'expenses') {
@@ -931,6 +944,94 @@
             </section>
           }
           @if (tripTab() === 'settlements') {
+            <section class="card families">
+              <div class="section-heading">
+                <h2>Settlement families</h2>
+                @if (owner() && !familyDraft) {
+                  <button class="primary" (click)="startFamilies(true)" [disabled]="activeTripParticipants().length<2">Add family</button>
+                  @if (families().length) {
+                    <button class="small" (click)="startFamilies()">Edit families</button>
+                  }
+                }
+              </div>
+              <p class="muted">Combine balances so only the coordinator pays or receives money outside the family. Guests already count with their participant.</p>
+              @if (owner() && activeTripParticipants().length < 2) {<p>Add two or more people under Participants to start a family.</p>}
+              @if (familyMessage()) {<p role="status">{{ familyMessage() }}</p>}
+              @for (f of families();track f.coordinatorId) {
+                <details class="family-box">
+                  <summary>{{ f.name }} · {{ balanceSentence(familyView().grouped.get(f.coordinatorId) || 0) }}</summary>
+                  <p>Coordinator · {{ label(f.coordinatorId) }}</p>
+                  @for (id of f.members;track id) {
+                    <div class="family-line">
+                      <span>{{ familyPerson(id) }} @if(id === f.coordinatorId){ · Coordinator }</span>
+                      <strong>{{ balanceSentence(participantNet(id)) }}</strong>
+                    </div>
+                  }
+                  <small>Individual balances explain the family total. No payments are requested within this family.</small>
+                </details>
+              } @empty {
+                <p>No families yet. Everyone settles individually.</p>
+              }
+              @if (familyDraft && owner()) {
+                <div class="family-editor">
+                  <h3>Who settles together?</h3>
+                  <p>Applies to all outstanding balances in this trip. Expense shares and recorded payments stay on the original people.</p>
+                  @for (f of familyDraft;track f;let index=$index) {
+                    <fieldset class="family-box">
+                      <legend>{{ f.name || 'New family' }}</legend>
+                      <label>Family name<input maxlength="60" [(ngModel)]="f.name" placeholder="e.g. Barve family" /></label>
+                      <div class="family-roster">
+                        @for (p of activeTripParticipants();track p.id) {
+                          @let used = inAnotherFamily(f,p.id);
+                          <label class="checkbox-label">
+                            <input type="checkbox" [checked]="f.members.includes(p.id)" [disabled]="used"
+                              (change)="toggleFamily(f,p.id,$any($event.target).checked)" />
+                            {{ groupName(p) }} @if(used){ · Already grouped }
+                          </label>
+                        }
+                      </div>
+                      <label>Coordinator<select [(ngModel)]="f.coordinatorId">
+                        @for (id of f.members;track id) {<option [value]="id">{{ label(id) }}</option>}
+                      </select></label>
+                      <button class="small danger-text" (click)="familyDraft.splice(index,1)">Dissolve family</button>
+                    </fieldset>
+                  }
+                  <button class="small" (click)="addFamily()" [disabled]="familyDraft.length*2 >= activeTripParticipants().length">Add another family</button>
+                  @let preview = familyPreview();
+                  <h3>Review settlement changes</h3>
+                  <p class="muted">The coordinator handles the family total. The trip fund stays separate.</p>
+                  @if (preview.error) { <p class="muted">{{ preview.error }}</p> }
+                  @if (preview.plan; as plan) {
+                    @for (f of familyDraft;track f) {
+                      <div class="family-line"><strong>{{ f.name }}</strong><strong>{{ balanceSentence(plan.grouped.get(f.coordinatorId)||0) }}</strong></div>
+                      @for (id of f.members;track id) {
+                        <div class="family-line"><span>{{ familyPerson(id) }}</span><span>{{ balanceSentence(participantNet(id)) }}</span></div>
+                      }
+                    }
+                    <h4>Current payments</h4>
+                    @for (t of suggestions();track t.from+t.to) {
+                      <p>{{ familyLabel(t.from) }} → {{ familyLabel(t.to) }} · {{ amount(t.amount,tripCurrency()) }}</p>
+                    } @empty { <p>All square.</p> }
+                    <h4>After saving</h4>
+                    @for (t of plan.transfers;track t.from+t.to) {
+                      <p>{{ familyLabel(t.from,familyDraft) }} → {{ familyLabel(t.to,familyDraft) }} · {{ amount(t.amount,tripCurrency()) }}</p>
+                    } @empty { <p>No transfers needed.</p> }
+                    @for (row of preview.review;track row.id) {
+                      <p role="alert">{{ row.body['status'] }} · {{ label(row.body['from']) }} → {{ label(row.body['to']) }} · {{ amount(row.body['amount'],tripCurrency()) }} will need review. Check any money already sent before paying again.</p>
+                    }
+                  }
+                  @if (familyNotice()) {<p role="alert">{{ familyNotice() }}</p>}
+                  <div class="row-actions">
+                    <button (click)="familyDraft=null" [disabled]="familyBusy()">Discard edits</button>
+                    <button class="primary" [disabled]="!!preview.error || familyBusy()" (click)="saveFamilies()">Confirm family changes</button>
+                  </div>
+                </div>
+              }
+            </section>
+            @if (!familyDraft) {
+              <ng-container *ngTemplateOutlet="paymentSuggestions" />
+            }
+
             <section class="card">
               <h2>Settlement history</h2>
               <p class="muted">
@@ -943,6 +1044,9 @@
                     <strong>{{ label(e.body['from']) }} → {{ label(e.body['to']) }}</strong
                     ><small
                       >{{ e.body['status'] }}
+                      @if (stale(e)) {
+                        · Review required. {{ familyView().valid(e.body) ? 'Check the updated groups before proceeding.' : 'Contact the owner to reconcile or cancel this transfer before recording a replacement.' }}
+                      }
                       @if (pending(e.id)) {
                         · Pending sync
                       }
@@ -951,10 +1055,10 @@
                   <strong>{{ amount(e.body['amount'], tripCurrency()) }}</strong>
                   <div class="row-actions">
                     @if (e.body['status'] === 'Pending' && canStatus(e, 'Paid')) {
-                      <button class="small" (click)="settlementStatus(e, 'Paid')">Mark Paid</button>
+                      <button class="small" [disabled]="stale(e) && !familyView().valid(e.body)" (click)="settlementStatus(e, 'Paid')">Mark Paid</button>
                     }
                     @if (e.body['status'] === 'Paid' && canStatus(e, 'Confirmed')) {
-                      <button class="small" (click)="settlementStatus(e, 'Confirmed')">
+                      <button class="small" [disabled]="stale(e) && !familyView().valid(e.body)" (click)="settlementStatus(e, 'Confirmed')">
                         Confirm receipt
                       </button>
                     }
@@ -970,7 +1074,7 @@
                 </div>
               } @empty {
                 <div class="empty">
-                  <p>Use a suggestion in Overview to record a pending settlement.</p>
+                  <p>Use a suggestion above to record a pending settlement.</p>
                 </div>
               }
             </section>

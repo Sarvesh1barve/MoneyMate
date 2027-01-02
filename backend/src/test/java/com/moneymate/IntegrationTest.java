@@ -594,6 +594,73 @@ class IntegrationTest {
   }
 
   @Test
+  void familyTransfersUseOnlyTheTripCoordinatorAndPreserveIndividualHistory() throws Exception {
+    UUID[] t=trip();
+    postJson("/invitations/join",body("token",invite(t)),b,200);
+    UUID guest=UUID.randomUUID();
+    postJson("/sync",op("participant",guest,t[0],0,body("name","Guest","guests",2)),a,200);
+    // Alice is owed 5000, Bob owes 5000. Their family nets to zero.
+    postJson("/sync",expense(t,t[1],10000),a,200);
+    var previous=body("from",t[2],"to",t[1],"currency","INR","amount",5000,"status","Pending");
+    UUID transfer=UUID.randomUUID();
+    postJson("/sync",op("settlement",transfer,t[0],0,previous),b,200);
+    var initial=(ObjectNode)records.find(t[0]).body().deepCopy();
+    var family=body("name","Home","coordinatorId",t[2],"members",List.of(t[1],t[2]));
+    var edited=initial.deepCopy();
+    edited.putArray("families").add(family);
+    postJson("/sync",op("trip",t[0],null,1,edited),b,403);
+    postJson("/sync",op("trip",t[0],null,1,edited),a,200);
+    assertTrue(records.suggestions(t[0],b.user().id()).isEmpty());
+    postJson("/sync",op("settlement",UUID.randomUUID(),t[0],0,previous),a,400);
+    postJson("/sync",op("settlement",transfer,t[0],1,previous.deepCopy().put("status","Paid")),b,400);
+    postJson("/sync",op("settlement",transfer,t[0],1,previous.deepCopy().put("status","Cancelled")),a,200);
+    // A second bill leaves the family owed 3000. Bob personally owes money.
+    var second=expense(new UUID[]{t[0],t[1],guest},t[1],6000);
+    postJson("/sync",second,a,200);
+    assertEquals(List.of(new Money.Transfer(guest,t[2],3000)),records.suggestions(t[0],a.user().id()));
+    var payment=body("from",guest,"to",t[2],"amount",3000,"currency","INR","status","Pending");
+    UUID id=UUID.randomUUID();
+    postJson("/sync",op("settlement",id,t[0],0,payment),a,400);
+    payment.put("familyRoute","/"+String.join(",",new TreeSet<>(List.of(t[1].toString(),t[2].toString()))));
+    postJson("/sync",op("settlement",id,t[0],0,payment),a,200);
+    payment.put("status","Paid");
+    postJson("/sync",op("settlement",id,t[0],1,payment),b,403);
+    postJson("/sync",op("settlement",id,t[0],1,payment),a,200);
+    payment.put("status","Confirmed");
+    postJson("/sync",op("settlement",id,t[0],2,payment),b,200);
+    assertTrue(records.suggestions(t[0],a.user().id()).isEmpty());
+    initial.putArray("families");
+    postJson("/sync",op("trip",t[0],null,2,initial),a,200);
+    assertEquals(List.of(new Money.Transfer(t[2],t[1],8000)), records.suggestions(t[0],a.user().id()));
+    assertEquals("Confirmed",records.find(id).body().path("status").asText());
+  }
+
+  @Test
+  void familyRulesRejectCrossTripDuplicateAndInactiveParticipants() throws Exception {
+    var t=trip();
+    var other=trip();
+    var change=(ObjectNode)records.find(t[0]).body().deepCopy();
+    for(var invalid : List.of(
+        body("name","Home","coordinatorId",t[1],"members",List.of(t[1],other[1])),
+        body("name","Home","coordinatorId",other[2],"members",List.of(t[1],t[2])),
+        body("name","Home","coordinatorId",t[1],"members",List.of(t[1],t[1])))) {
+      change.putArray("families").add(invalid);
+      postJson("/sync",op("trip",t[0],null,1,change),a,400);
+    }
+    var valid=body("name","Home","coordinatorId",t[1],"members",List.of(t[1],t[2]));
+    change.putArray("families").add(valid).add(valid.deepCopy().put("name","Second"));
+    postJson("/sync",op("trip",t[0],null,1,change),a,400);
+    change.putArray("families").add(valid);
+    postJson("/sync",op("trip",t[0],null,1,change),a,200);
+    postJson("/sync",op("participant",t[2],t[0],1,body("name","Bob","active",false)),a,400);
+    change.putArray("families");
+    postJson("/sync",op("trip",t[0],null,2,change),a,200);
+    postJson("/sync",op("participant",t[2],t[0],1,body("name","Bob","active",false)),a,200);
+    change.putArray("families").add(valid);
+    postJson("/sync",op("trip",t[0],null,3,change),a,400);
+  }
+
+  @Test
   void invalidSplitsCurrencyAndSettlementPermissions() throws Exception {
     UUID[] t = trip();
     postJson("/invitations/join", body("token", invite(t)), b, 200);

@@ -248,6 +248,7 @@ public class Records {
     if (op.deleted && op.kind.equals("settlement"))
       throw new ApiError(400, "Cancel a settlement to keep its history.");
     if (op.deleted && op.kind.equals("participant")) {
+      ensureOutsideFamily(trip, op.id);
       if (db.queryForObject(
               "select count(*) from membership where participant_id=?", Integer.class, op.id)
           > 0) throw new ApiError(400, "Remove linked membership first.");
@@ -455,6 +456,7 @@ public class Records {
         }
       }
       case "trip" -> {
+        validateFamilies(op.id, old, b);
         text(b, "name", 100);
         currency(b);
         text(b, "groupType", 20);
@@ -508,6 +510,7 @@ public class Records {
         if (!b.has("active"))
           b.put("active", old == null || old.body.path("active").asBoolean(true));
         ApiError.require(b.path("active").isBoolean(), "Participant status is invalid.");
+        if (!b.path("active").asBoolean()) ensureOutsideFamily(op.tripId, op.id);
         boolean linked = db.queryForObject(
             "select count(*) from membership where trip_id=? and participant_id=?",
             Integer.class, op.tripId, op.id) > 0;
@@ -619,6 +622,82 @@ public class Records {
     return cash;
   }
 
+  // Stored in the versioned trip. The existing trip lock and owner check cover the entire roster.
+  void validateFamilies(UUID trip, Entry old, ObjectNode body) {
+    if (!body.has("families")) {
+      if (old != null && old.body.has("families")) body.set("families", old.body.get("families"));
+      return;
+    }
+    var groups = body.path("families");
+    ApiError.require(groups.isArray() && groups.size() <= 50 && (old != null || groups.isEmpty()),
+        "Create the trip and participants before grouping them.");
+    var active = new HashSet<>(db.queryForList(
+        "select id from record where trip_id=? and kind='participant' and deleted=false "
+            + "and coalesce(body->>'active','true')='true'", UUID.class,trip));
+    var seen = new HashSet<UUID>();
+    var names = new HashSet<String>();
+    var clean = json.createArrayNode();
+    for (var family : groups) {
+      String name = text(family, "name", 60);
+      ApiError.require(names.add(name.toLowerCase(Locale.ROOT)), "Choose distinct family names.");
+      UUID coordinator = uuid(family, "coordinatorId");
+      var people = family.path("members");
+      ApiError.require(people.isArray() && people.size() >= 2 && people.size() <= 100,
+          "Choose at least two people for a family.");
+      var row = clean.addObject().put("name", name).put("coordinatorId", coordinator.toString());
+      var ids = row.putArray("members");
+      boolean included = false;
+      for (var person : people) {
+        ApiError.require(person.isTextual(), "Invalid family member.");
+        UUID id = uuid(json.createObjectNode().put("id", person.asText()), "id");
+        ApiError.require(seen.add(id), "Each person may belong to only one family.");
+        ApiError.require(active.contains(id), "Choose active participants from this trip.");
+        ids.add(id.toString());
+        if (coordinator.equals(id)) included = true;
+      }
+      ApiError.require(included, "The coordinator must belong to the family.");
+    }
+    body.set("families",clean);
+  }
+
+  void ensureOutsideFamily(UUID trip, UUID person) {
+    var entry = find(trip);
+    if (entry == null || entry.deleted) return;
+    for (var family : entry.body.path("families"))
+      for (var id : family.path("members"))
+        ApiError.require(!person.toString().equals(id.asText()), "Remove the person from their settlement family first.");
+  }
+
+  record FamilyMap(Map<UUID,UUID> coordinators, Map<UUID,String> signatures) {
+    UUID payee(UUID person) { return coordinators.getOrDefault(person,person); }
+
+    String route(UUID from, UUID to) {
+      String a = signatures.getOrDefault(from,""), b = signatures.getOrDefault(to,"");
+      return a.isEmpty() && b.isEmpty() ? "" : a + "/" + b;
+    }
+
+    Map<UUID,Long> combine(Map<UUID,Long> balances) {
+      var grouped = new HashMap<UUID,Long>();
+      balances.forEach((id,amount) -> grouped.merge(payee(id),amount,Long::sum));
+      return grouped;
+    }
+  }
+
+  FamilyMap families(UUID trip) {
+    var coordinators = new HashMap<UUID,UUID>();
+    var signatures = new HashMap<UUID,String>();
+    for (var family : find(trip).body.path("families")) {
+      UUID coordinator = uuid(family,"coordinatorId");
+      var ids = new TreeSet<String>();
+      for (var member : family.path("members")) {
+        coordinators.put(UUID.fromString(member.asText()), coordinator);
+        ids.add(member.asText());
+      }
+      signatures.put(coordinator, String.join(",",ids));
+    }
+    return new FamilyMap(coordinators, signatures);
+  }
+
   void validateSettlement(UUID user, Operation op, Entry old, ObjectNode b) {
     UUID from = uuid(b, "from"), to = uuid(b, "to");
     if (!from.equals(op.tripId)) reference(from, "participant", user, op.tripId);
@@ -662,8 +741,22 @@ public class Records {
           && !(previous.equals("Pending") && member.participantId.equals(from)))
         throw new ApiError(403, "Only the owner can cancel this settlement.");
     }
-    if (old == null || status.equals("Confirmed")) {
-      var net = net(op.tripId);
+    if (status.equals("Cancelled")) {
+      if (old.body.has("familyRoute")) b.set("familyRoute",old.body.get("familyRoute"));
+      else b.remove("familyRoute");
+      return;
+    }
+    var roster = families(op.tripId);
+    ApiError.require(from.equals(roster.payee(from)) && to.equals(roster.payee(to)),
+        "Use the current coordinator for family settlements.");
+    String route = roster.route(from,to);
+    ApiError.require(route.equals(b.path("familyRoute").asText("")),
+        "The family changed. Refresh and review this payment.");
+    if (route.isEmpty()) b.remove("familyRoute");
+    else b.put("familyRoute",route);
+    if (old == null || status.equals("Confirmed") || !route.isEmpty()
+        || old.body.has("familyRoute")) {
+      var net = roster.combine(net(op.tripId));
       ApiError.require(
           net.getOrDefault(from, 0L) <= -amount && net.getOrDefault(to, 0L) >= amount,
           "Settlement exceeds the current outstanding balance.");
@@ -693,6 +786,6 @@ public class Records {
 
   public List<Money.Transfer> suggestions(UUID trip, UUID user) {
     requireMember(trip, user);
-    return Money.settlements(net(trip));
+    return Money.settlements(families(trip).combine(net(trip)));
   }
 }
